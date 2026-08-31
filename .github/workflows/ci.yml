@@ -3,6 +3,7 @@ name: CI
 on:
     push:
         branches: [main, master]
+        tags: ["v*"]
     pull_request:
 
 jobs:
@@ -12,9 +13,7 @@ jobs:
             - uses: actions/checkout@v4
             - uses: dart-lang/setup-dart@v1
             - run: dart pub get
-              working-directory: waysdrop-flutter-sdk
             - run: dart test
-              working-directory: waysdrop-flutter-sdk
 
     publish:
         if: startsWith(github.ref, 'refs/tags/v')
@@ -24,6 +23,5 @@ jobs:
             - uses: actions/checkout@v4
             - uses: dart-lang/setup-dart@v1
             - run: dart pub publish --force
-              working-directory: waysdrop-flutter-sdk
               env:
                   PUB_CREDENTIALS: ${{ secrets.PUB_CREDENTIALS }}
