@@ -10,7 +10,7 @@ void main() {
   late Map<String, dynamic> fixture;
 
   setUp(() {
-    final path = '../waysdrop-api-spec/fixtures/signature.json';
+    final path = 'test/fixtures/signature.json';
     fixture = jsonDecode(File(path).readAsStringSync()) as Map<String, dynamic>;
   });
 
