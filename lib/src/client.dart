@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import 'errors.dart';
+import 'json.dart';
+import 'types.dart';
 
 class WaysdropClient {
   WaysdropClient({
@@ -25,58 +27,111 @@ class WaysdropClient {
   final String? displayCurrency;
   final String? correlationId;
 
-  Future<Map<String, dynamic>> getAccount() => _get('/api/account');
+  Future<AccountSummary> getAccount() async =>
+      castData(await _get('/api/account'), AccountSummary.fromJson)!;
 
-  Future<dynamic> listFleetTypes() => _get('/api/fleet-types');
+  Future<List<FleetType>> listFleetTypes() async =>
+      castList(await _get('/api/fleet-types'), FleetType.fromJson);
 
-  Future<dynamic> listCountries({String? search, int? limit}) =>
-      _get('/api/countries', query: _filter({'search': search, 'limit': limit?.toString()}));
+  Future<List<CountryLocation>> listCountries({String? search, int? limit}) async =>
+      castList(
+        await _get('/api/countries', query: _filter({'search': search, 'limit': limit?.toString()})),
+        CountryLocation.fromJson,
+      );
 
-  Future<dynamic> listStates({String? search, int? limit}) =>
-      _get('/api/states', query: _filter({'search': search, 'limit': limit?.toString()}));
+  Future<List<StateLocation>> listStates({String? search, int? limit}) async =>
+      castList(
+        await _get('/api/states', query: _filter({'search': search, 'limit': limit?.toString()})),
+        StateLocation.fromJson,
+      );
 
-  Future<dynamic> listCities({String? search, int? limit}) =>
-      _get('/api/cities', query: _filter({'search': search, 'limit': limit?.toString()}));
+  Future<List<CityLocation>> listCities({String? search, int? limit}) async =>
+      castList(
+        await _get('/api/cities', query: _filter({'search': search, 'limit': limit?.toString()})),
+        CityLocation.fromJson,
+      );
 
-  Future<dynamic> getRoute(Map<String, dynamic> origin, Map<String, dynamic> destination) =>
-      _post('/api/route', {'origin': origin, 'destination': destination});
+  Future<RouteDataResponse> getRoute(
+    Map<String, dynamic> origin,
+    Map<String, dynamic> destination,
+  ) async =>
+      castData(
+        await _post('/api/route', {'origin': origin, 'destination': destination}),
+        RouteDataResponse.fromJson,
+      )!;
 
-  Future<dynamic> getPricing(Map<String, dynamic> body, {String? currency}) =>
-      _post('/api/pricing', _withCurrency(body, currency), currency: currency);
+  Future<PricingResponse> getPricing(Map<String, dynamic> body, {String? currency}) async =>
+      castData(
+        await _post('/api/pricing', _withCurrency(body, currency), currency: currency),
+        PricingResponse.fromJson,
+      )!;
 
-  Future<dynamic> createDeliveryRequest(Map<String, dynamic> body, {String? currency}) =>
-      _post('/api/request', _withCurrency(body, currency), currency: currency);
+  Future<CreateDeliveryResponse> createDeliveryRequest(
+    Map<String, dynamic> body, {
+    String? currency,
+  }) async =>
+      castData(
+        await _post('/api/request', _withCurrency(body, currency), currency: currency),
+        CreateDeliveryResponse.fromJson,
+      )!;
 
-  Future<dynamic> cancelDeliveryRequest(String deliveryId) =>
-      _post('/api/request/$deliveryId/cancel', {});
+  Future<CancelDeliveryResponse> cancelDeliveryRequest(String deliveryId) async =>
+      castData(
+        await _post('/api/request/$deliveryId/cancel', {}),
+        CancelDeliveryResponse.fromJson,
+      )!;
 
-  Future<dynamic> createOrUpdatePackage(Map<String, dynamic> body, {String? currency}) =>
-      _post('/api/package', _withCurrency(body, currency), currency: currency);
+  Future<DeliveryPackage> createOrUpdatePackage(
+    Map<String, dynamic> body, {
+    String? currency,
+  }) async =>
+      castData(
+        await _post('/api/package', _withCurrency(body, currency), currency: currency),
+        DeliveryPackage.fromJson,
+      )!;
 
   Future<void> deletePackage(String packageId) async {
     await _request('DELETE', '/api/package/$packageId');
   }
 
-  Future<dynamic> listPackages({String? currency}) =>
-      _get('/api/packages', query: _currencyQuery(currency));
+  Future<List<DeliveryPackage>> listPackages({String? currency}) async =>
+      castList(
+        await _get('/api/packages', query: _currencyQuery(currency)),
+        DeliveryPackage.fromJson,
+      );
 
-  Future<dynamic> getWallet({String? currency}) =>
-      _get('/api/wallet', query: _currencyQuery(currency));
+  Future<MerchantWallet> getWallet({String? currency}) async =>
+      castData(await _get('/api/wallet', query: _currencyQuery(currency)), MerchantWallet.fromJson)!;
 
-  Future<dynamic> createPaymentCheckout(Map<String, dynamic> body, {String? currency}) =>
-      _post('/api/payments/checkout', _withCurrency(body, currency), currency: currency);
+  Future<PaymentCheckoutResponse> createPaymentCheckout(
+    Map<String, dynamic> body, {
+    String? currency,
+  }) async =>
+      castData(
+        await _post('/api/payments/checkout', _withCurrency(body, currency), currency: currency),
+        PaymentCheckoutResponse.fromJson,
+      )!;
 
-  Future<dynamic> getExchangeRate(String from, String to) =>
-      _get('/api/exchange-rate', query: {'from': from, 'to': to});
+  Future<ExchangeRateResponse> getExchangeRate(String from, String to) async =>
+      castData(
+        await _get('/api/exchange-rate', query: {'from': from, 'to': to}),
+        ExchangeRateResponse.fromJson,
+      )!;
 
-  Future<dynamic> convertCurrency(double amount, String from, String to) =>
-      _get('/api/convert', query: {'amount': amount.toString(), 'from': from, 'to': to});
+  Future<ConvertCurrencyResponse> convertCurrency(double amount, String from, String to) async =>
+      castData(
+        await _get('/api/convert', query: {'amount': amount.toString(), 'from': from, 'to': to}),
+        ConvertCurrencyResponse.fromJson,
+      )!;
 
-  Future<dynamic> listDeliveries({Map<String, String>? params}) =>
-      _get('/api/deliveries', query: params);
+  Future<ListDeliveriesResponse> listDeliveries({Map<String, String>? params}) async =>
+      castData(await _get('/api/deliveries', query: params), ListDeliveriesResponse.fromJson)!;
 
-  Future<dynamic> getDelivery(String deliveryId, {String? currency}) =>
-      _get('/api/deliveries/$deliveryId', query: _currencyQuery(currency));
+  Future<DeliveryDetail> getDelivery(String deliveryId, {String? currency}) async =>
+      castData(
+        await _get('/api/deliveries/$deliveryId', query: _currencyQuery(currency)),
+        DeliveryDetail.fromJson,
+      )!;
 
   Map<String, String> _filter(Map<String, String?> input) {
     return {for (final e in input.entries) if (e.value != null) e.key: e.value!};

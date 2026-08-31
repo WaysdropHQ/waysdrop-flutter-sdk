@@ -1,6 +1,7 @@
 name: waysdrop
 description: Official Waysdrop Partner API SDK for Dart and Flutter.
 version: 1.0.0
+license: MIT
 homepage: https://waysdrop.com
 repository: https://github.com/waysdrop/waysdrop-flutter-sdk
 

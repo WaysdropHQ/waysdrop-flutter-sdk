@@ -3,6 +3,8 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 
+import 'types.dart';
+
 bool verifySignature(
   Uint8List rawBody,
   String? signatureHeader,
@@ -20,13 +22,12 @@ bool verifySignature(
   return result == 0;
 }
 
-Map<String, dynamic> parseWebhook(Uint8List rawBody) {
+WebhookEnvelope parseWebhook(Uint8List rawBody) {
   final payload = jsonDecode(utf8.decode(rawBody)) as Map<String, dynamic>;
   if (!payload.containsKey('event') || !payload.containsKey('data')) {
     throw FormatException('Invalid webhook payload: expected { event, data }');
   }
-  return {
-    'event': payload['event'],
-    'data': payload['data'],
-  };
+  return WebhookEnvelope.fromJson(payload);
 }
+
+WebhookEnvelope parseWebhookEvent(Uint8List rawBody) => parseWebhook(rawBody);

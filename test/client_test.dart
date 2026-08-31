@@ -38,7 +38,7 @@ void main() {
   test('parseWebhook', () {
     final raw = Uint8List.fromList(utf8.encode(fixture['rawBody'] as String));
     final parsed = parseWebhook(raw);
-    expect(parsed['event'], 'p2p.delivery.created');
-    expect((parsed['data'] as Map)['trackingId'], 'P2P-TEST-001');
+    expect(parsed.event, 'p2p.delivery.created');
+    expect(parsed.data['trackingId'], 'P2P-TEST-001');
   });
 }
