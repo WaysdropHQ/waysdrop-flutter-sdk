@@ -19,9 +19,11 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         needs: test
         runs-on: ubuntu-latest
+        permissions:
+            id-token: write
+            contents: read
         steps:
             - uses: actions/checkout@v4
             - uses: dart-lang/setup-dart@v1
+            - run: dart pub get
             - run: dart pub publish --force
-              env:
-                  PUB_CREDENTIALS: ${{ secrets.PUB_CREDENTIALS }}
