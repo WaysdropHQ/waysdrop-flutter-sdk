@@ -1,10 +1,31 @@
 # waysdrop (Dart / Flutter)
 
-Official Waysdrop **Partner API** SDK for Dart 3.5+ and Flutter.
+Official Waysdrop SDK for Dart 3.5+ and Flutter.
+
+Partner API (`/api/*`), webhook helpers, and **OAuth** (Sign in with Waysdrop) in `package:waysdrop/oauth.dart`.
 
 ```bash
 dart pub add waysdrop
 ```
+
+## Authentication
+
+API keys are sent as the `api-key` header.
+
+| Key type | Prefix                                        | Default base URL                                                                |
+| -------- | --------------------------------------------- | ------------------------------------------------------------------------------- |
+| Secret   | `wsp_live_` / `wsp_staging_` + 64 hex         | staging → `https://staging-api.waysdrop.com`, live → `https://api.waysdrop.com` |
+| Public   | `wsp_pub_live_` / `wsp_pub_staging_` + 64 hex | same                                                                            |
+
+```dart
+import 'package:waysdrop/waysdrop.dart';
+
+inferKeyType(apiKey); // ApiKeyType.secret | ApiKeyType.public
+```
+
+### Public API keys (v1.2+)
+
+Public keys work in the browser on quote/geo and payment routes (configure **allowed origins** in the dashboard). Deliveries, wallet, and packages require the **secret** key on your backend.
 
 ## Client
 
@@ -20,7 +41,7 @@ final account = await client.getAccount();
 client.close();
 ```
 
-API keys infer base URL: `wsp_staging_` → staging, `wsp_live_` → production. Errors throw `WaysdropException`.
+Errors throw `WaysdropException`.
 
 ---
 
@@ -81,10 +102,25 @@ final pricing = await client.getPricing(
 
 ### Wallet & payments
 
-| Method                                    | HTTP                          | Returns                   |
-| ----------------------------------------- | ----------------------------- | ------------------------- |
-| `getWallet({currency})`                   | `GET /api/wallet`             | `MerchantWallet`          |
-| `createPaymentCheckout(body, {currency})` | `POST /api/payments/checkout` | `PaymentCheckoutResponse` |
+| Method                                    | HTTP                                            | Returns                   |
+| ----------------------------------------- | ----------------------------------------------- | ------------------------- |
+| `getWallet({currency})`                   | `GET /api/wallet`                               | `MerchantWallet`          |
+| `createPaymentCheckout(body, {currency})` | `POST /api/payments/checkout`                   | `PaymentCheckoutResponse` |
+| `getPaymentByExternalReference(ref)`      | `GET /api/payments/by-external-reference/{ref}` | `Map<String, dynamic>`    |
+
+Include `externalReference` in checkout / delivery bodies for idempotent reconciliation.
+
+```dart
+final checkout = await client.createPaymentCheckout(
+  {
+    'amount': 10000,
+    'customerEmail': 'customer@example.com',
+    'externalReference': 'order-123',
+  },
+  currency: 'NGN',
+);
+final payment = await client.getPaymentByExternalReference('order-123');
+```
 
 ### FX
 
@@ -119,6 +155,42 @@ Header: `x-waysdrop-signature`.
 ## Types
 
 Model classes in `package:waysdrop/waysdrop.dart`: `AccountSummary`, `PricingResponse`, `DeliveryDetail`, `WebhookEnvelope`, etc.
+
+---
+
+## OAuth (Sign in with Waysdrop)
+
+Import `package:waysdrop/oauth.dart`. Client IDs: `wdo_live_<32 hex>` / `wdo_staging_<32 hex>`.
+
+| Method                                        | Description          |
+| --------------------------------------------- | -------------------- |
+| `getDiscovery()`                              | OpenID configuration |
+| `buildAuthorizeUrl({scope, state, pkcePair})` | Authorization URL    |
+| `exchangeCode(code, {codeVerifier})`          | Code → tokens        |
+| `refreshToken(refreshToken)`                  | Refresh access token |
+| `revokeToken(token)`                          | Revoke token         |
+| `getUserInfo(accessToken)`                    | User profile         |
+
+PKCE: `generatePkcePair()`, `generateCodeVerifier()`, `generateCodeChallenge()`.
+
+```dart
+import 'package:waysdrop/oauth.dart';
+
+final oauth = OAuthClient(
+  clientId: 'wdo_staging_…',
+  redirectUri: 'https://example.com/oauth/callback',
+  clientSecret: 'wdos_…', // confidential apps only
+);
+final pkce = generatePkcePair();
+final authorizeUrl = oauth.buildAuthorizeUrl(state: 'csrf', pkcePair: pkce);
+// Redirect → on callback:
+final tokens = await oauth.exchangeCode(code, codeVerifier: pkce.codeVerifier);
+final user = await oauth.getUserInfo(tokens.accessToken);
+```
+
+OAuth responses are raw JSON. Errors throw `OAuthError`.
+
+See [OAuth docs](https://docs.waysdrop.com/get-started/oauth).
 
 ---
 

@@ -15,7 +15,8 @@ class WaysdropClient {
     this.correlationId,
     http.Client? httpClient,
   })  : _apiKey = apiKey,
-        _baseUrl = (baseUrl ?? inferBaseUrl(apiKey)).replaceAll(RegExp(r'/$'), ''),
+        _baseUrl =
+            (baseUrl ?? inferBaseUrl(apiKey)).replaceAll(RegExp(r'/$'), ''),
         _http = httpClient ?? http.Client() {
     validateApiKey(apiKey);
   }
@@ -33,21 +34,25 @@ class WaysdropClient {
   Future<List<FleetType>> listFleetTypes() async =>
       castList(await _get('/api/fleet-types'), FleetType.fromJson);
 
-  Future<List<CountryLocation>> listCountries({String? search, int? limit}) async =>
+  Future<List<CountryLocation>> listCountries(
+          {String? search, int? limit}) async =>
       castList(
-        await _get('/api/countries', query: _filter({'search': search, 'limit': limit?.toString()})),
+        await _get('/api/countries',
+            query: _filter({'search': search, 'limit': limit?.toString()})),
         CountryLocation.fromJson,
       );
 
   Future<List<StateLocation>> listStates({String? search, int? limit}) async =>
       castList(
-        await _get('/api/states', query: _filter({'search': search, 'limit': limit?.toString()})),
+        await _get('/api/states',
+            query: _filter({'search': search, 'limit': limit?.toString()})),
         StateLocation.fromJson,
       );
 
   Future<List<CityLocation>> listCities({String? search, int? limit}) async =>
       castList(
-        await _get('/api/cities', query: _filter({'search': search, 'limit': limit?.toString()})),
+        await _get('/api/cities',
+            query: _filter({'search': search, 'limit': limit?.toString()})),
         CityLocation.fromJson,
       );
 
@@ -56,13 +61,16 @@ class WaysdropClient {
     Map<String, dynamic> destination,
   ) async =>
       castData(
-        await _post('/api/route', {'origin': origin, 'destination': destination}),
+        await _post(
+            '/api/route', {'origin': origin, 'destination': destination}),
         RouteDataResponse.fromJson,
       )!;
 
-  Future<PricingResponse> getPricing(Map<String, dynamic> body, {String? currency}) async =>
+  Future<PricingResponse> getPricing(Map<String, dynamic> body,
+          {String? currency}) async =>
       castData(
-        await _post('/api/pricing', _withCurrency(body, currency), currency: currency),
+        await _post('/api/pricing', _withCurrency(body, currency),
+            currency: currency),
         PricingResponse.fromJson,
       )!;
 
@@ -71,11 +79,13 @@ class WaysdropClient {
     String? currency,
   }) async =>
       castData(
-        await _post('/api/request', _withCurrency(body, currency), currency: currency),
+        await _post('/api/request', _withCurrency(body, currency),
+            currency: currency),
         CreateDeliveryResponse.fromJson,
       )!;
 
-  Future<CancelDeliveryResponse> cancelDeliveryRequest(String deliveryId) async =>
+  Future<CancelDeliveryResponse> cancelDeliveryRequest(
+          String deliveryId) async =>
       castData(
         await _post('/api/request/$deliveryId/cancel', {}),
         CancelDeliveryResponse.fromJson,
@@ -86,7 +96,8 @@ class WaysdropClient {
     String? currency,
   }) async =>
       castData(
-        await _post('/api/package', _withCurrency(body, currency), currency: currency),
+        await _post('/api/package', _withCurrency(body, currency),
+            currency: currency),
         DeliveryPackage.fromJson,
       )!;
 
@@ -100,15 +111,17 @@ class WaysdropClient {
         DeliveryPackage.fromJson,
       );
 
-  Future<MerchantWallet> getWallet({String? currency}) async =>
-      castData(await _get('/api/wallet', query: _currencyQuery(currency)), MerchantWallet.fromJson)!;
+  Future<MerchantWallet> getWallet({String? currency}) async => castData(
+      await _get('/api/wallet', query: _currencyQuery(currency)),
+      MerchantWallet.fromJson)!;
 
   Future<PaymentCheckoutResponse> createPaymentCheckout(
     Map<String, dynamic> body, {
     String? currency,
   }) async =>
       castData(
-        await _post('/api/payments/checkout', _withCurrency(body, currency), currency: currency),
+        await _post('/api/payments/checkout', _withCurrency(body, currency),
+            currency: currency),
         PaymentCheckoutResponse.fromJson,
       )!;
 
@@ -118,26 +131,43 @@ class WaysdropClient {
         ExchangeRateResponse.fromJson,
       )!;
 
-  Future<ConvertCurrencyResponse> convertCurrency(double amount, String from, String to) async =>
+  Future<ConvertCurrencyResponse> convertCurrency(
+          double amount, String from, String to) async =>
       castData(
-        await _get('/api/convert', query: {'amount': amount.toString(), 'from': from, 'to': to}),
+        await _get('/api/convert',
+            query: {'amount': amount.toString(), 'from': from, 'to': to}),
         ConvertCurrencyResponse.fromJson,
       )!;
 
-  Future<ListDeliveriesResponse> listDeliveries({Map<String, String>? params}) async =>
-      castData(await _get('/api/deliveries', query: params), ListDeliveriesResponse.fromJson)!;
+  Future<ListDeliveriesResponse> listDeliveries(
+          {Map<String, String>? params}) async =>
+      castData(await _get('/api/deliveries', query: params),
+          ListDeliveriesResponse.fromJson)!;
 
-  Future<DeliveryDetail> getDelivery(String deliveryId, {String? currency}) async =>
+  Future<DeliveryDetail> getDelivery(String deliveryId,
+          {String? currency}) async =>
       castData(
-        await _get('/api/deliveries/$deliveryId', query: _currencyQuery(currency)),
+        await _get('/api/deliveries/$deliveryId',
+            query: _currencyQuery(currency)),
         DeliveryDetail.fromJson,
       )!;
 
-  Map<String, String> _filter(Map<String, String?> input) {
-    return {for (final e in input.entries) if (e.value != null) e.key: e.value!};
+  Future<Map<String, dynamic>> getPaymentByExternalReference(
+      String externalReference) async {
+    final encoded = Uri.encodeComponent(externalReference);
+    final data = await _get('/api/payments/by-external-reference/$encoded');
+    return Map<String, dynamic>.from(data as Map);
   }
 
-  Map<String, dynamic> _withCurrency(Map<String, dynamic> body, String? currency) {
+  Map<String, String> _filter(Map<String, String?> input) {
+    return {
+      for (final e in input.entries)
+        if (e.value != null) e.key: e.value!
+    };
+  }
+
+  Map<String, dynamic> _withCurrency(
+      Map<String, dynamic> body, String? currency) {
     final c = currency ?? displayCurrency;
     if (c != null && !body.containsKey('currency')) {
       return {...body, 'currency': c};
@@ -153,7 +183,8 @@ class WaysdropClient {
   Future<dynamic> _get(String path, {Map<String, String>? query}) =>
       _request('GET', path, query: query);
 
-  Future<dynamic> _post(String path, Map<String, dynamic> body, {String? currency}) =>
+  Future<dynamic> _post(String path, Map<String, dynamic> body,
+          {String? currency}) =>
       _request('POST', path, body: body, query: _currencyQuery(currency));
 
   Future<dynamic> _request(
@@ -182,7 +213,8 @@ class WaysdropClient {
 
     if (response.statusCode == 204) return null;
 
-    final parsed = responseBody.isEmpty ? <String, dynamic>{} : jsonDecode(responseBody);
+    final parsed =
+        responseBody.isEmpty ? <String, dynamic>{} : jsonDecode(responseBody);
 
     if (response.statusCode >= 400) {
       final map = parsed is Map<String, dynamic> ? parsed : <String, dynamic>{};
@@ -195,7 +227,9 @@ class WaysdropClient {
       );
     }
 
-    if (parsed is Map<String, dynamic> && parsed['success'] == true && parsed.containsKey('data')) {
+    if (parsed is Map<String, dynamic> &&
+        parsed['success'] == true &&
+        parsed.containsKey('data')) {
       return parsed['data'];
     }
     return parsed;

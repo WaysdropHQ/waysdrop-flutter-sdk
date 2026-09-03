@@ -17,21 +17,33 @@ class WaysdropException implements Exception {
   String toString() => 'WaysdropException: $message (status $statusCode)';
 }
 
-final _apiKeyPattern = RegExp(r'^wsp_(live|staging)_[a-f0-9]{64}$');
+enum ApiKeyType { secret, public }
+
+final _secretKeyPattern = RegExp(r'^wsp_(live|staging)_[a-f0-9]{64}$');
+final _publicKeyPattern = RegExp(r'^wsp_pub_(live|staging)_[a-f0-9]{64}$');
+
+ApiKeyType inferKeyType(String apiKey) {
+  if (_publicKeyPattern.hasMatch(apiKey)) return ApiKeyType.public;
+  if (_secretKeyPattern.hasMatch(apiKey)) return ApiKeyType.secret;
+  throw ArgumentError(
+    'Invalid API key format. Expected wsp_live_/wsp_staging_ or wsp_pub_live_/wsp_pub_staging_ with 64 hex chars.',
+  );
+}
 
 void validateApiKey(String apiKey) {
-  if (!_apiKeyPattern.hasMatch(apiKey)) {
+  if (!_secretKeyPattern.hasMatch(apiKey) &&
+      !_publicKeyPattern.hasMatch(apiKey)) {
     throw ArgumentError(
-      'Invalid API key format. Expected wsp_live_… or wsp_staging_… with 64 hex chars.',
+      'Invalid API key format. Expected wsp_live_/wsp_staging_ or wsp_pub_live_/wsp_pub_staging_ with 64 hex chars.',
     );
   }
 }
 
 String inferBaseUrl(String apiKey) {
-  if (apiKey.startsWith('wsp_staging_')) {
+  if (apiKey.contains('_staging_')) {
     return 'https://staging-api.waysdrop.com';
   }
-  if (apiKey.startsWith('wsp_live_')) {
+  if (apiKey.contains('_live_')) {
     return 'https://api.waysdrop.com';
   }
   return 'https://staging-api.waysdrop.com';
