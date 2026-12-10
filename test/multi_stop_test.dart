@@ -559,7 +559,7 @@ void main() {
     });
 
     test('the code table has 31 entries', () {
-      expect(multiStopErrorStatus, hasLength(31));
+      expect(multiStopErrorStatus, hasLength(32));
     });
 
     for (final entry in multiStopErrorStatus.entries) {
