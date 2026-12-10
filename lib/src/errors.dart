@@ -13,6 +13,13 @@ class WaysdropException implements Exception {
   final Map<String, dynamic>? quota;
   final String? path;
 
+  /// The API's machine-readable code from `details.code` (e.g.
+  /// PACKAGE_SIZE_REMOVED), or null.
+  String? get code {
+    final code = details?['code'];
+    return code is String ? code : null;
+  }
+
   @override
   String toString() => 'WaysdropException: $message (status $statusCode)';
 }

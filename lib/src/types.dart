@@ -1,11 +1,13 @@
 class DisplayMoneyLocal {
-  DisplayMoneyLocal({required this.currency, required this.amount, this.symbol});
+  DisplayMoneyLocal(
+      {required this.currency, required this.amount, this.symbol});
 
   final String currency;
   final double amount;
   final String? symbol;
 
-  factory DisplayMoneyLocal.fromJson(Map<String, dynamic> json) => DisplayMoneyLocal(
+  factory DisplayMoneyLocal.fromJson(Map<String, dynamic> json) =>
+      DisplayMoneyLocal(
         currency: json['currency'] as String,
         amount: (json['amount'] as num).toDouble(),
         symbol: json['symbol'] as String?,
@@ -89,7 +91,8 @@ class CountryLocation {
   final String country;
   final String countryCode;
 
-  factory CountryLocation.fromJson(Map<String, dynamic> json) => CountryLocation(
+  factory CountryLocation.fromJson(Map<String, dynamic> json) =>
+      CountryLocation(
         value: json['value'] as String,
         name: json['name'] as String,
         type: json['type'] as String,
@@ -159,7 +162,8 @@ class CityLocation {
 }
 
 class FleetType {
-  FleetType({required this.id, required this.name, this.icon, this.description});
+  FleetType(
+      {required this.id, required this.name, this.icon, this.description});
 
   final String id;
   final String name;
@@ -187,23 +191,29 @@ class RouteDataResponse {
   final GeoLocation origin;
   final GeoLocation destination;
 
-  factory RouteDataResponse.fromJson(Map<String, dynamic> json) => RouteDataResponse(
-        distance: DistanceInfo.fromJson(json['distance'] as Map<String, dynamic>),
+  factory RouteDataResponse.fromJson(Map<String, dynamic> json) =>
+      RouteDataResponse(
+        distance:
+            DistanceInfo.fromJson(json['distance'] as Map<String, dynamic>),
         routeType: json['routeType'] as String,
         origin: GeoLocation.fromJson(json['origin'] as Map<String, dynamic>),
-        destination: GeoLocation.fromJson(json['destination'] as Map<String, dynamic>),
+        destination:
+            GeoLocation.fromJson(json['destination'] as Map<String, dynamic>),
       );
 }
 
 class PricingResponse {
-  PricingResponse({required this.distance, required this.routeType, required this.costs});
+  PricingResponse(
+      {required this.distance, required this.routeType, required this.costs});
 
   final DistanceInfo distance;
   final String routeType;
   final Map<String, dynamic> costs;
 
-  factory PricingResponse.fromJson(Map<String, dynamic> json) => PricingResponse(
-        distance: DistanceInfo.fromJson(json['distance'] as Map<String, dynamic>),
+  factory PricingResponse.fromJson(Map<String, dynamic> json) =>
+      PricingResponse(
+        distance:
+            DistanceInfo.fromJson(json['distance'] as Map<String, dynamic>),
         routeType: json['routeType'] as String,
         costs: Map<String, dynamic>.from(json['costs'] as Map),
       );
@@ -216,7 +226,7 @@ class DeliveryPackage {
     required this.quantity,
     required this.weight,
     required this.value,
-    required this.size,
+    this.weightDetail,
     this.valueDisplay,
   });
 
@@ -225,20 +235,78 @@ class DeliveryPackage {
   final int quantity;
   final Object weight;
   final Object value;
-  final String size;
+
+  /// The weight as entered; null on servers older than API 3.0.0.
+  final PackageWeightDetail? weightDetail;
   final DisplayMoney? valueDisplay;
 
-  factory DeliveryPackage.fromJson(Map<String, dynamic> json) => DeliveryPackage(
+  factory DeliveryPackage.fromJson(Map<String, dynamic> json) =>
+      DeliveryPackage(
         id: json['id'] as String,
         name: json['name'] as String,
         quantity: json['quantity'] as int,
         weight: json['weight'] as Object,
         value: json['value'] as Object,
-        size: json['size'] as String,
+        weightDetail: json['weightDetail'] == null
+            ? null
+            : PackageWeightDetail.fromJson(
+                json['weightDetail'] as Map<String, dynamic>),
         valueDisplay: json['valueDisplay'] == null
             ? null
-            : DisplayMoney.fromJson(json['valueDisplay'] as Map<String, dynamic>),
+            : DisplayMoney.fromJson(
+                json['valueDisplay'] as Map<String, dynamic>),
       );
+}
+
+/// Package weight unit: 1 t = 1000 kg; 1 l counts as 0.98 kg.
+enum PackageWeightUnit {
+  kg('kg'),
+  g('g'),
+  lb('lb'),
+  t('t'),
+  l('l');
+
+  const PackageWeightUnit(this.wire);
+  final String wire;
+
+  static PackageWeightUnit fromWire(String wire) =>
+      values.firstWhere((u) => u.wire == wire,
+          orElse: () => throw FormatException('Unknown weight unit: $wire'));
+}
+
+/// The `weight` of a package create/edit body (required on create): one
+/// unit's weight, [value] a decimal string above 0 with at most 5 decimal
+/// places. Package `size` was removed in API 3.0.0 (a body carrying it is
+/// 400 PACKAGE_SIZE_REMOVED).
+class PackageWeightInput {
+  const PackageWeightInput({required this.value, required this.unit});
+
+  final String value;
+  final PackageWeightUnit unit;
+
+  Map<String, dynamic> toJson() => {'value': value, 'unit': unit.wire};
+}
+
+/// The weight as entered; kg (an estimate) when no unit was stored.
+class PackageWeightDetail {
+  const PackageWeightDetail(
+      {required this.kg,
+      required this.displayValue,
+      required this.displayUnit});
+
+  /// Stored kg, a decimal string.
+  final String kg;
+  final String displayValue;
+  final PackageWeightUnit displayUnit;
+
+  factory PackageWeightDetail.fromJson(Map<String, dynamic> json) {
+    final display = json['display'] as Map<String, dynamic>;
+    return PackageWeightDetail(
+      kg: json['kg'] as String,
+      displayValue: display['value'] as String,
+      displayUnit: PackageWeightUnit.fromWire(display['unit'] as String),
+    );
+  }
 }
 
 class DeliverySummary {
@@ -262,7 +330,8 @@ class DeliverySummary {
   final GeoLocation? origin;
   final GeoLocation? destination;
 
-  factory DeliverySummary.fromJson(Map<String, dynamic> json) => DeliverySummary(
+  factory DeliverySummary.fromJson(Map<String, dynamic> json) =>
+      DeliverySummary(
         id: json['id'] as String,
         trackingId: json['trackingId'] as String,
         status: json['status'] as String,
@@ -346,7 +415,8 @@ class CreateDeliveryResponse {
   final String? authorizationUrl;
   final String? checkoutUrl;
 
-  factory CreateDeliveryResponse.fromJson(Map<String, dynamic> json) => CreateDeliveryResponse(
+  factory CreateDeliveryResponse.fromJson(Map<String, dynamic> json) =>
+      CreateDeliveryResponse(
         id: json['id'] as String,
         status: json['status'] as String,
         totalWeight: json['totalWeight'],
@@ -354,7 +424,8 @@ class CreateDeliveryResponse {
         deliveryId: json['deliveryId'] as String?,
         delivery: json['delivery'] == null
             ? null
-            : DeliverySummary.fromJson(json['delivery'] as Map<String, dynamic>),
+            : DeliverySummary.fromJson(
+                json['delivery'] as Map<String, dynamic>),
         processor: json['processor'] as String?,
         reference: json['reference'] as String?,
         chargeCurrency: json['charge_currency'] as String?,
@@ -369,7 +440,8 @@ class CancelDeliveryResponse {
 
   final Map<String, String> delivery;
 
-  factory CancelDeliveryResponse.fromJson(Map<String, dynamic> json) => CancelDeliveryResponse(
+  factory CancelDeliveryResponse.fromJson(Map<String, dynamic> json) =>
+      CancelDeliveryResponse(
         delivery: Map<String, String>.from(json['delivery'] as Map),
       );
 }
@@ -393,7 +465,8 @@ class MerchantWallet {
         balance: json['balance'] as String,
         balanceDisplay: json['balanceDisplay'] == null
             ? null
-            : DisplayMoney.fromJson(json['balanceDisplay'] as Map<String, dynamic>),
+            : DisplayMoney.fromJson(
+                json['balanceDisplay'] as Map<String, dynamic>),
       );
 }
 
@@ -414,7 +487,8 @@ class PaymentCheckoutResponse {
   final String? authorizationUrl;
   final String? checkoutUrl;
 
-  factory PaymentCheckoutResponse.fromJson(Map<String, dynamic> json) => PaymentCheckoutResponse(
+  factory PaymentCheckoutResponse.fromJson(Map<String, dynamic> json) =>
+      PaymentCheckoutResponse(
         processor: json['processor'] as String,
         reference: json['reference'] as String,
         chargeCurrency: json['charge_currency'] as String,
@@ -457,10 +531,12 @@ class AccountSummary {
         userId: json['userId'] as String,
         countryCode: json['countryCode'] as String,
         displayCurrency: json['displayCurrency'] as String,
-        merchantWalletCurrencyCode: json['merchantWalletCurrencyCode'] as String,
+        merchantWalletCurrencyCode:
+            json['merchantWalletCurrencyCode'] as String,
         storeProfile: json['storeProfile'] == null
             ? null
-            : StoreProfile.fromJson(json['storeProfile'] as Map<String, dynamic>),
+            : StoreProfile.fromJson(
+                json['storeProfile'] as Map<String, dynamic>),
       );
 }
 
@@ -477,7 +553,8 @@ class ExchangeRateResponse {
   final double rate;
   final bool isStale;
 
-  factory ExchangeRateResponse.fromJson(Map<String, dynamic> json) => ExchangeRateResponse(
+  factory ExchangeRateResponse.fromJson(Map<String, dynamic> json) =>
+      ExchangeRateResponse(
         from: json['from'] as String,
         to: json['to'] as String,
         rate: (json['rate'] as num).toDouble(),
@@ -500,7 +577,8 @@ class ConvertCurrencyResponse {
   final double convertedAmount;
   final double rate;
 
-  factory ConvertCurrencyResponse.fromJson(Map<String, dynamic> json) => ConvertCurrencyResponse(
+  factory ConvertCurrencyResponse.fromJson(Map<String, dynamic> json) =>
+      ConvertCurrencyResponse(
         from: json['from'] as String,
         to: json['to'] as String,
         amount: (json['amount'] as num).toDouble(),
@@ -536,7 +614,8 @@ class ListDeliveriesResponse {
   final List<DeliveryDetail> data;
   final PaginatedMeta meta;
 
-  factory ListDeliveriesResponse.fromJson(Map<String, dynamic> json) => ListDeliveriesResponse(
+  factory ListDeliveriesResponse.fromJson(Map<String, dynamic> json) =>
+      ListDeliveriesResponse(
         data: (json['data'] as List<dynamic>)
             .map((e) => DeliveryDetail.fromJson(e as Map<String, dynamic>))
             .toList(growable: false),
@@ -550,10 +629,12 @@ class WebhookEnvelope {
   final String event;
   final Map<String, dynamic> data;
 
-  factory WebhookEnvelope.fromJson(Map<String, dynamic> json) => WebhookEnvelope(
+  factory WebhookEnvelope.fromJson(Map<String, dynamic> json) =>
+      WebhookEnvelope(
         event: json['event'] as String,
         data: Map<String, dynamic>.from(json['data'] as Map),
       );
 }
 
-bool isWebhookEvent(WebhookEnvelope envelope, String event) => envelope.event == event;
+bool isWebhookEvent(WebhookEnvelope envelope, String event) =>
+    envelope.event == event;
