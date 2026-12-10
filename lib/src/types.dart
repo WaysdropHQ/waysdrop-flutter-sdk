@@ -1,3 +1,6 @@
+import 'json.dart';
+import 'multi_stop.dart';
+
 class DisplayMoneyLocal {
   DisplayMoneyLocal(
       {required this.currency, required this.amount, this.symbol});
@@ -355,6 +358,10 @@ class DeliveryDetail {
     this.fleetType,
     this.p2pDelivery,
     this.courier,
+    this.engine,
+    this.stops,
+    this.planVersion,
+    this.outcome,
   });
 
   final DeliverySummary summary;
@@ -363,6 +370,16 @@ class DeliveryDetail {
   final FleetType? fleetType;
   final Map<String, dynamic>? p2pDelivery;
   final Map<String, dynamic>? courier;
+
+  /// V2 or LEGACY (see [isV2]). [stops] (visiting order), [planVersion] and
+  /// [outcome] are set only on V2 deliveries.
+  final DeliveryEngine? engine;
+  final List<DeliveryStop>? stops;
+  final int? planVersion;
+  final DropOutcome? outcome;
+
+  /// True for a V2 delivery, which has [stops], [planVersion] and [outcome].
+  bool get isV2 => engine == DeliveryEngine.v2;
 
   factory DeliveryDetail.fromJson(Map<String, dynamic> json) => DeliveryDetail(
         summary: DeliverySummary.fromJson(json),
@@ -383,6 +400,16 @@ class DeliveryDetail {
         courier: json['courier'] == null
             ? null
             : Map<String, dynamic>.from(json['courier'] as Map),
+        engine: json['engine'] == null
+            ? null
+            : DeliveryEngine.fromWire(json['engine'] as String),
+        stops: json['stops'] == null
+            ? null
+            : castList(json['stops'], DeliveryStop.fromJson),
+        planVersion: json['planVersion'] as int?,
+        outcome: json['outcome'] == null
+            ? null
+            : DropOutcome.fromWire(json['outcome'] as String),
       );
 }
 
@@ -611,14 +638,12 @@ class PaginatedMeta {
 class ListDeliveriesResponse {
   ListDeliveriesResponse({required this.data, required this.meta});
 
-  final List<DeliveryDetail> data;
+  final List<DeliveryListItem> data;
   final PaginatedMeta meta;
 
   factory ListDeliveriesResponse.fromJson(Map<String, dynamic> json) =>
       ListDeliveriesResponse(
-        data: (json['data'] as List<dynamic>)
-            .map((e) => DeliveryDetail.fromJson(e as Map<String, dynamic>))
-            .toList(growable: false),
+        data: castList(json['data'], DeliveryListItem.fromJson),
         meta: PaginatedMeta.fromJson(json['meta'] as Map<String, dynamic>),
       );
 }

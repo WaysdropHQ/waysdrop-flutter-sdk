@@ -41,7 +41,25 @@ final account = await client.getAccount();
 client.close();
 ```
 
-Errors throw `WaysdropException`.
+Errors throw `WaysdropException` (`statusCode`, `message`, `details`, `quota`, `path`, `retryAfterSeconds`, `code`, `field`, `reason`). A 422 `RECIPIENT_PHONE_REQUIRED` throws the subclass `RecipientPhoneRequiredException`.
+
+```dart
+try {
+  await client.createMultiStopDelivery(body, idempotencyKey: key);
+} on RecipientPhoneRequiredException catch (e) {
+  print('Add a phone to drop-off ${e.dropoffIndex} (${e.field})');
+} on WaysdropException catch (e) {
+  if (isWaysdropException(e, 'INSUFFICIENT_FUNDS')) {
+    // Top up the merchant wallet; nothing was charged.
+  } else if (isWaysdropException(e, 'IDEMPOTENCY_REQUEST_IN_PROGRESS')) {
+    // Retry the same call, with the same key, after e.retryAfterSeconds.
+  } else {
+    print('${e.statusCode} ${e.code} ${e.field} ${e.reason} ${e.message}');
+  }
+}
+```
+
+`code` is `details.code` (`multiStopErrorStatus` lists the multi-stop codes with their status), `field` and `reason` are `details.field` and `details.reason`, and `retryAfterSeconds` comes from `Retry-After`. New codes can appear: fall back on `statusCode`.
 
 ---
 
@@ -99,6 +117,88 @@ final pricing = await client.getPricing(
 | `getDelivery(deliveryId, {currency})`     | `GET /api/deliveries/:id`      | `DeliveryDetail`         |
 
 `listDeliveries` accepts a `Map<String, String>` with keys like `status`, `search`, `page`, `limit`.
+
+### Multi-stop deliveries
+
+Up to 10 pickups and 20 drop-offs (21 stops) as **one delivery for one courier**. Quote first (free), then book the quote, or book the stops directly. Secret key only.
+
+| Method                                                              | HTTP                         | Returns                    |
+| ------------------------------------------------------------------- | ---------------------------- | -------------------------- |
+| `quoteMultiStopDelivery(body)`                                      | `POST /api/deliveries/quote` | `MultiStopQuote`           |
+| `createMultiStopDelivery(body, {idempotencyKey, currency})`         | `POST /api/deliveries`       | `MultiStopDeliveryResult`  |
+
+```dart
+// 1. Packages carry their weight: {value, unit} with kg, g, lb, t or l.
+final shoes = await client.createOrUpdatePackage({
+  'name': 'Shoes',
+  'quantity': 1,
+  'weight': const PackageWeightInput(value: '1.2', unit: PackageWeightUnit.kg).toJson(),
+});
+final rice = await client.createOrUpdatePackage({
+  'name': 'Rice',
+  'quantity': 2,
+  'weight': const PackageWeightInput(value: '25', unit: PackageWeightUnit.kg).toJson(),
+});
+
+// 2. Quote: refs name your pickups and packages; each package is collected once and delivered once.
+final quote = await client.quoteMultiStopDelivery(DeliveryStopsRequest(
+  pickups: [
+    PickupInput(
+      ref: 'shop',
+      address: const StopAddressInput(address: '12 Allen Avenue, Ikeja, Lagos'),
+      packages: [
+        PickupPackageInput(ref: 'shoes', packageId: shoes.id),
+        PickupPackageInput(ref: 'rice', packageId: rice.id),
+      ],
+    ),
+  ],
+  dropoffs: [
+    const DropoffInput(
+      address: StopAddressInput(address: '45 Admiralty Way, Lekki, Lagos'),
+      recipient: RecipientContact(name: 'Ada Obi', phone: '+2348000000000'),
+      packageRefs: ['shoes'],
+    ),
+    DropoffInput(
+      address: const StopAddressInput(address: '7 Awolowo Road, Ikoyi, Lagos'),
+      recipient: const RecipientContact(name: 'Tunde Bello', phone: '+2348000000001'),
+      packageRefs: ['rice'],
+      // Collect NGN 15,000.00 for the goods before handing over.
+      payOnDelivery: DropoffPayOnDeliveryInput(amount: minorUnits(BigInt.from(1500000), 'NGN')),
+    ),
+  ],
+));
+print(parseMinorUnits(quote.total)); // 750000: integer minor units
+
+// 3. Book it within 15 minutes. One idempotency key per booking; reuse it on every retry.
+final idempotencyKey = 'order-48291:1'; // any key matching ^[A-Za-z0-9_.:-]{1,255}$, e.g. a UUID
+try {
+  final booked = await client.createMultiStopDelivery(
+    CreateMultiStopDelivery(
+      source: CreateFromQuote(quote.quoteId),
+      payment: const WalletPayment(),
+      externalReference: 'order-48291',
+    ),
+    idempotencyKey: idempotencyKey,
+  );
+  if (booked.payment case MultiStopPaymentPending(:final checkoutUrl)) {
+    // CHECKOUT: send your customer to checkoutUrl
+  }
+  final delivery = await client.getDelivery(booked.delivery.summary.id);
+  if (delivery.isV2) {
+    for (final stop in delivery.stops!) {
+      print('${stop.kind} ${stop.status}');
+    }
+  }
+} on RecipientPhoneRequiredException catch (e) {
+  // A drop-off needs its delivery code but has no phone: e.field, e.dropoffIndex
+}
+```
+
+- **Either/or:** a create books a `CreateFromQuote` (the price you were quoted) **or** a `CreateFromStops` (priced now). `CheckoutPayment` carries `callbackUrl` and `WalletPayment` carries `walletCurrency`, and `TimingScheduled` always carries its slot, so the illegal combinations (a stop option beside a `quoteId`, `callbackUrl` with `WALLET`, a `SCHEDULED` time without a `slot`) do not compile. The only runtime checks are the idempotency key (`ArgumentError`) and the money helpers.
+- **Delivery codes:** each drop-off completes with its recipient's code, so each needs `recipient.phone` (or `address.contactPhone`). `requireDeliveryProofCode: false` turns codes off, except when any drop-off has `payOnDelivery`. Otherwise the create is a 422 `RecipientPhoneRequiredException`. The quote checks only pay-on-delivery drops, because the code setting comes with the create.
+- **One courier:** drop-offs with a different `fleetTypeId`, timing or `courier` are 400 `STOPS_INVALID_INPUT` (`e.reason`: `VEHICLES_DIFFER`, `TIMING` or `COURIERS_DIFFER`). Book them as separate deliveries.
+- **Money** is `MoneyWire` (`amountMinor` is an integer string). Use `parseMinorUnits` (to `BigInt`) and `minorUnits` (from `BigInt`); never parse it as a float.
+- **Reads:** `getDelivery` returns `engine`. A V2 delivery (`isV2`) has `stops` (visiting order), `planVersion` and `outcome` (`all`, `some` or `none` of the drop-offs completed, once delivered). `listDeliveries` items (`DeliveryListItem`) have `engine` and `stopCount`. Enums the server can extend (`kind`, `status`, `failedReason`, price line `code`, `routeType`, `matching`) are `String`s with constants on `DeliveryStopKind`, `DeliveryStopStatus`, `DeliveryStopFailedReason`, `PriceLineCode`, `RouteType` and `CourierMatching`.
 
 ### Wallet & payments
 

@@ -4,7 +4,10 @@ import 'package:http/http.dart' as http;
 
 import 'errors.dart';
 import 'json.dart';
+import 'multi_stop.dart';
 import 'types.dart';
+
+final _idempotencyKey = RegExp(r'^[A-Za-z0-9_.:-]{1,255}$');
 
 class WaysdropClient {
   WaysdropClient({
@@ -147,10 +150,54 @@ class WaysdropClient {
   Future<DeliveryDetail> getDelivery(String deliveryId,
           {String? currency}) async =>
       castData(
-        await _get('/api/deliveries/$deliveryId',
+        await _get('/api/deliveries/${Uri.encodeComponent(deliveryId)}',
             query: _currencyQuery(currency)),
         DeliveryDetail.fromJson,
       )!;
+
+  /// Price up to 10 pickups and 20 drop-offs as one delivery
+  /// (`POST /api/deliveries/quote`). Free. Sends the body as given: no
+  /// currency in the query or the body, no idempotency key.
+  ///
+  /// The quote checks phones only on drop-offs with `payOnDelivery`; the
+  /// create checks them all, so a quote can succeed and its create fail with
+  /// `RECIPIENT_PHONE_REQUIRED`.
+  Future<MultiStopQuote> quoteMultiStopDelivery(
+          DeliveryStopsRequest body) async =>
+      castData(
+        await _request('POST', '/api/deliveries/quote', body: body.toJson()),
+        MultiStopQuote.fromJson,
+      )!;
+
+  /// Book a quote or the stops (`POST /api/deliveries`).
+  ///
+  /// [idempotencyKey] is required (`^[A-Za-z0-9_.:-]{1,255}$`; a bad one
+  /// fails with [ArgumentError] before any request): use one per booking and
+  /// reuse it on every retry. [currency] goes in the query (else the
+  /// client's display currency); the body never carries a currency.
+  /// `requireDeliveryProofCode: false` is ignored by the server when any
+  /// drop-off has `payOnDelivery`. A 422 `RECIPIENT_PHONE_REQUIRED` throws a
+  /// [RecipientPhoneRequiredException].
+  Future<MultiStopDeliveryResult> createMultiStopDelivery(
+    CreateMultiStopDelivery body, {
+    required String idempotencyKey,
+    String? currency,
+  }) async {
+    if (!_idempotencyKey.hasMatch(idempotencyKey)) {
+      throw ArgumentError.value(idempotencyKey, 'idempotencyKey',
+          r'must match ^[A-Za-z0-9_.:-]{1,255}$');
+    }
+    return castData(
+      await _request(
+        'POST',
+        '/api/deliveries',
+        body: body.toJson(),
+        query: _currencyQuery(currency),
+        extraHeaders: {'Idempotency-Key': idempotencyKey},
+      ),
+      MultiStopDeliveryResult.fromJson,
+    )!;
+  }
 
   Future<Map<String, dynamic>> getPaymentByExternalReference(
       String externalReference) async {
@@ -192,9 +239,12 @@ class WaysdropClient {
     String path, {
     Map<String, dynamic>? body,
     Map<String, String>? query,
+    Map<String, String>? extraHeaders,
   }) async {
     final uri = Uri.parse('$_baseUrl$path').replace(queryParameters: query);
+    // Caller headers first, so they can never override auth.
     final headers = <String, String>{
+      ...?extraHeaders,
       'api-key': _apiKey,
       'Accept': 'application/json',
       if (correlationId != null) 'X-Correlation-Id': correlationId!,
@@ -218,12 +268,11 @@ class WaysdropClient {
 
     if (response.statusCode >= 400) {
       final map = parsed is Map<String, dynamic> ? parsed : <String, dynamic>{};
-      throw WaysdropException(
-        map['message']?.toString() ?? response.reasonPhrase ?? 'request failed',
-        statusCode: (map['statusCode'] as int?) ?? response.statusCode,
-        details: map['details'] as Map<String, dynamic>?,
-        quota: map['quota'] as Map<String, dynamic>?,
-        path: map['path'] as String?,
+      throw waysdropExceptionFrom(
+        map,
+        statusCode: response.statusCode,
+        reasonPhrase: response.reasonPhrase,
+        retryAfter: _header(response.headers, 'retry-after'),
       );
     }
 
@@ -233,6 +282,14 @@ class WaysdropClient {
       return parsed['data'];
     }
     return parsed;
+  }
+
+  /// A response header by name, whatever case the HTTP client kept.
+  String? _header(Map<String, String> headers, String name) {
+    for (final entry in headers.entries) {
+      if (entry.key.toLowerCase() == name) return entry.value;
+    }
+    return null;
   }
 
   void close() => _http.close();
