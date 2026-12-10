@@ -25,7 +25,7 @@ bool verifySignature(
 WebhookEnvelope parseWebhook(Uint8List rawBody) {
   final payload = jsonDecode(utf8.decode(rawBody)) as Map<String, dynamic>;
   if (!payload.containsKey('event') || !payload.containsKey('data')) {
-    throw FormatException('Invalid webhook payload: expected { event, data }');
+    throw const FormatException('Invalid webhook payload: expected { event, data }');
   }
   return WebhookEnvelope.fromJson(payload);
 }
