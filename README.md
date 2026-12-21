@@ -340,6 +340,44 @@ if (isWebhookEvent(envelope, 'p2p.delivery.created')) {
 
 Header: `x-waysdrop-signature`.
 
+### Webhooks v2
+
+An endpoint sends one of two formats. **v2** endpoints (managed under `/v2/webhooks/*`) carry a `Waysdrop-Signature` header and are verified with `verifyWebhookV2` / `constructWebhookEventV2`. **Legacy** endpoints carry `x-waysdrop-signature` and use `verifySignature` (above, unchanged). **Always verify the raw request body**: re-serializing JSON breaks the signature.
+
+| Function                                                                   | Description                                                                   |
+| -------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `verifyWebhookV2(rawBody, header, secrets, {toleranceSeconds, now})`       | Throws `WebhookSignatureError` unless a signature matches and `t` is fresh   |
+| `constructWebhookEventV2(rawBody, header, secrets, {toleranceSeconds, now})` | The same check, then returns the parsed `WebhookEventV2`                   |
+
+Header: `Waysdrop-Signature: t=<unix seconds>,v1=<hex>[,v1=<hex>]`, where each `v1` is lowercase hex `HMAC-SHA256(key = your endpoint secret "whsec_…", message = t + "." + rawBody)`. The timestamp is inside the MAC, so a captured request cannot be replayed once it is older than the tolerance (default 300 s either way, set with `toleranceSeconds`; `now` returns unix **seconds**, for tests). A negative tolerance throws `ArgumentError`, never a pass.
+
+**Secret rotation.** After a rotate, Waysdrop signs with the new and the previous secret (one `v1` each) until the previous one expires. Pass both during the window: `[currentSecret, previousSecret]`. Null and empty entries are skipped.
+
+`WebhookSignatureError.reason` is a `WebhookSignatureErrorReason` (`.code` is the shared string), in the order the checks run: `missingHeader`, `noSecrets`, `malformedHeader`, `timestampOutOfTolerance`, `signatureMismatch`, `invalidJson` (only from `constructWebhookEventV2`). Messages never include the body, the header or a secret. Every secret is compared with every signature in constant time.
+
+```dart
+import 'package:waysdrop/waysdrop.dart';
+
+try {
+  final event = constructWebhookEventV2(
+    rawBodyBytes, // the exact bytes received
+    request.headers.value(webhookV2SignatureHeader),
+    [currentSecret, previousSecret],
+  );
+  // Delivery is at least once: skip an event.id you already handled.
+  switch (event.type) {
+    case 'delivery.collected':
+      // event.data!['object']
+      break;
+    default:
+      // new types are added over time
+      break;
+  }
+} on WebhookSignatureError catch (e) {
+  respond(400, e.reason.code);
+}
+```
+
 ---
 
 ## Types
