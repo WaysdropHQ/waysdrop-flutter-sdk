@@ -6,6 +6,7 @@
 - The shopper token is passed per call (`shopperToken`, sent as `X-Shopper-Token`; `StorefrontShopperSession.toString()` masks it); an empty one throws `ArgumentError` before any request. `stock.set()`, `catalogue.syncProducts()`, `orders.create()` and `returns.book()` need an `idempotencyKey`, checked the same way.
 - `storefrontErrorStatus` (each Storefront `details.code` with its HTTP status). A store that is suspended, inactive or switched off is `403 STORE_NOT_TRADING` on every call except `catalogue.listStores()`.
 - Storefront webhook v2 types: `storefrontWebhookEventTypes`, the sealed `StorefrontWebhookEvent`, `parseStorefrontWebhookEvent()` and `isStorefrontWebhookEvent()`.
+- Docs: `expected` on a stock row is compared with the listed `available` (min(product, variant) for a variant capped by its product), read under the lock, and a `CONFLICT` row carries that current figure. The offers list holds only live offers your store pays for (audiences `EVERYONE` and `PAST_BUYERS`), so a page can be short.
 
 ## 2.1.0 (API 3.0.0)
 
