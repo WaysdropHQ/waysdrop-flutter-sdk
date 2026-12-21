@@ -537,7 +537,7 @@ class StorefrontOffer {
   final MoneyWire? maxSpend;
   final List<StorefrontOfferProduct> products;
 
-  /// `EVERYONE`, `PAST_BUYERS` (open).
+  /// `EVERYONE`, `PAST_BUYERS` (open). Only these two are listed.
   final String audience;
   final String? endsAt;
 
@@ -596,8 +596,9 @@ class StorefrontBranchStock {
 
 /// One row of a stock push: exactly one of `sku`, `variantId`, `productId`
 /// (one factory each), the new `available` count, and the `expected` count you
-/// last read (compare-and-set: a sale on Waysdrop since then is reported as a
-/// `CONFLICT` row, never overwritten).
+/// last read (compare-and-set on the listed `available`, min(product, variant)
+/// for a variant capped by its product, read under the lock: a sale on
+/// Waysdrop since then is reported as a `CONFLICT` row, never overwritten).
 final class StorefrontStockRow {
   const StorefrontStockRow._(
       this._idField, this._idValue, this.available, this.expected);
@@ -651,6 +652,9 @@ class StorefrontStockResult {
 
   /// `UPDATED`, `UNCHANGED`, `CONFLICT`, `FAILED` (open).
   final String status;
+
+  /// The count now; on `CONFLICT`, the current listed `available`, read under
+  /// the lock.
   final int? available;
   final StorefrontStockRowError? error;
 
