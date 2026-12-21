@@ -594,6 +594,8 @@ void main() {
     expect(storefrontErrorStatus['SHOPPER_TOKEN_INVALID'], 401);
     expect(storefrontErrorStatus['STORE_NOT_TRADING'], 403);
     expect(storefrontErrorStatus['PAYMENT_START_FAILED'], 503);
+    // Checkout confirm and buy-now session create answer 409, not 422.
+    expect(storefrontErrorStatus['INSUFFICIENT_STOCK'], 409);
   });
 
   // 14. Webhooks: the five fixtures parse into the typed event; the type check
