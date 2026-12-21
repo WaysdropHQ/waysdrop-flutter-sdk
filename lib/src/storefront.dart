@@ -115,7 +115,9 @@ class StorefrontCatalogue {
         StorefrontProduct.fromJson,
       )!;
 
-  /// `GET .../offers`.
+  /// `GET .../offers`: offers checkout applies by itself and the store pays
+  /// for (never Waysdrop-funded ones), audiences `EVERYONE` and `PAST_BUYERS`
+  /// only.
   Future<StorefrontPage<StorefrontOffer>> listOffers(String storeId,
           {int? limit, String? cursor, String? currency}) async =>
       _pageOf(
