@@ -200,6 +200,96 @@ try {
 - **Money** is `MoneyWire` (`amountMinor` is an integer string). Use `parseMinorUnits` (to `BigInt`) and `minorUnits` (from `BigInt`); never parse it as a float.
 - **Reads:** `getDelivery` returns `engine`. A V2 delivery (`isV2`) has `stops` (visiting order), `planVersion` and `outcome` (`all`, `some` or `none` of the drop-offs completed, once delivered). `listDeliveries` items (`DeliveryListItem`) have `engine` and `stopCount`. Enums the server can extend (`kind`, `status`, `failedReason`, price line `code`, `routeType`, `matching`) are `String`s with constants on `DeliveryStopKind`, `DeliveryStopStatus`, `DeliveryStopFailedReason`, `PriceLineCode`, `RouteType` and `CourierMatching`.
 
+### Storefront (sell your own store on your own site)
+
+`client.storefront` is the Storefront API (`/api/stores`, API 3.1.0): your account's own stores only, secret key only, from your server (never ship the key in an app). Lists are `StorefrontPage<T>` (`items` and `page.nextCursor`; pass it back as `cursor`). Money is `MoneyWire` (read it with `parseMinorUnits`). These routes never take the client's display currency: pass `currency` where a call has it. A malformed `idempotencyKey`, or an empty `shopperToken`, throws `ArgumentError` before any request; a missing one is a compile error (the arguments are `required`). The shopper token travels as `X-Shopper-Token`, never in the URL, and `StorefrontShopperSession.toString()` masks it.
+
+| Call | HTTP | Returns |
+| --- | --- | --- |
+| `catalogue.listStores({limit, cursor})` | `GET /api/stores` | `StorefrontPage<StorefrontStore>` |
+| `catalogue.getStore(storeId)` | `GET /api/stores/{storeId}` | `StorefrontStore` |
+| `catalogue.listBranches(storeId, {limit, cursor})` | `GET .../branches` | `StorefrontPage<StorefrontBranch>` |
+| `catalogue.listProducts(storeId, [params])` | `GET .../products` | `StorefrontPage<StorefrontProduct>` |
+| `catalogue.getProduct(storeId, idOrSlug, {currency})` | `GET .../products/{idOrSlug}` | `StorefrontProduct` |
+| `catalogue.listOffers(storeId, {limit, cursor, currency})` | `GET .../offers` | `StorefrontPage<StorefrontOffer>` |
+| `catalogue.syncProducts(storeId, body, {idempotencyKey})` | `POST .../products/sync` | `StorefrontProductSyncResult` |
+| `stock.list(storeId, branchId, {limit, cursor})` | `GET .../branches/{branchId}/stock` | `StorefrontPage<StorefrontBranchStock>` |
+| `stock.set(storeId, branchId, rows, {idempotencyKey})` | `PUT .../branches/{branchId}/stock` | `StorefrontStockPushResult` |
+| `shoppers.sendCode(storeId, body)` | `POST .../shoppers/login-code` | `StorefrontLoginCodeSent` |
+| `shoppers.verify(storeId, body)` | `POST .../shoppers/verify` | `StorefrontShopperSession` |
+| `shoppers.me(storeId, {shopperToken, limit, cursor})` | `GET .../shoppers/me` | `StorefrontShopper` |
+| `orders.quote(storeId, body, {shopperToken})` | `POST .../quote` | `StorefrontBagQuote` |
+| `orders.create(storeId, body, {shopperToken, idempotencyKey})` | `POST .../orders` | `StorefrontOrderPlaced` |
+| `orders.get(storeId, orderId, {shopperToken})` | `GET .../orders/{orderId}` | `StorefrontOrder` |
+| `returns.get(storeId, orderId, {shopperToken})` | `GET .../orders/{orderId}/return` | `StorefrontReturn` |
+| `returns.quote(storeId, orderId, body, {shopperToken})` | `POST .../orders/{orderId}/return/quote` | `StorefrontReturnQuote` |
+| `returns.book(storeId, orderId, body, {shopperToken, idempotencyKey})` | `POST .../orders/{orderId}/return` | `StorefrontReturn` |
+
+A store that is suspended, inactive or switched off answers `403 STORE_NOT_TRADING` on every call except `catalogue.listStores()` (`isWaysdropException(e, 'STORE_NOT_TRADING')`).
+
+```dart
+final sf = client.storefront;
+const store = '0193b2f4-0000-7000-8000-00000000b001';
+
+// Stock: send `expected` (the count you read) so a sale on Waysdrop since then is never undone.
+final pushed = await sf.stock.set(
+  store,
+  store,
+  const [StorefrontStockRow.bySku('BX-M-BLK', available: 7, expected: 5)],
+  idempotencyKey: stockKey,
+);
+for (final row in pushed.items.where((r) => r.status == 'CONFLICT')) {
+  // row.index: Waysdrop's count is now row.available; read again
+}
+
+// Sign the shopper in, quote, order.
+const contact = StorefrontPhone('+2348000000000');
+final sent = await sf.shoppers.sendCode(
+    store, StorefrontLoginCodeRequest(contact: contact, shopperIp: ip));
+final session = await sf.shoppers.verify(
+    store, StorefrontVerifyRequest(contact: contact, loginId: sent.loginId, code: code));
+
+const items = [StorefrontBagItem.variant('0193b2f4-0000-7000-8000-00000000e301', quantity: 1)];
+const delivery = StorefrontDeliveryNow(
+  address: StorefrontAddressInput(address: '1 Example Road, Ikeja'),
+  speed: StorefrontDeliverySpeed.standard,
+);
+final quote = await sf.orders.quote(
+  store,
+  const StorefrontQuoteRequest(items: items, delivery: delivery),
+  shopperToken: session.shopperToken,
+);
+
+try {
+  final placed = await sf.orders.create(
+    store,
+    StorefrontCreateOrderRequest(
+      items: items,
+      delivery: delivery,
+      expectedTotalMinor: quote.expectedTotalMinor,
+      currency: quote.currency,
+      returnUrl: 'https://shop.example/thanks',
+      cancelUrl: 'https://shop.example/bag',
+    ),
+    shopperToken: session.shopperToken,
+    idempotencyKey: checkoutKey, // one per checkout, reused on every retry
+  );
+  // send the shopper to placed.paymentUrl; on return, read the order: the return is not proof of payment
+} on WaysdropException catch (e) {
+  if (e.code == 'TOTAL_CHANGED') {
+    // quote again and show the new total
+  } else {
+    rethrow;
+  }
+}
+```
+
+- **One thing per request shape:** a stock row is built with `StorefrontStockRow.bySku`, `.byVariantId` or `.byProductId` (exactly one identifier); a bag item is `StorefrontBagItem.variant` (with an optional `productId`) or `.product`; a delivery is `StorefrontDeliveryNow` (no date or slot), `StorefrontDeliveryScheduled` (needs `date` and `slot`) or `StorefrontPickup` (`branchId` and `notes` only); a sign-in contact is `StorefrontPhone` or `StorefrontEmail`. Invalid combinations cannot be written.
+- **Open enums:** what the server sends back (`status`, `stockState`, error codes, ...) is a `String`, so a value the SDK does not know yet never fails a parse. Request enums (`StorefrontReturnReason`, `StorefrontDeliverySpeed`, `StorefrontSyncStatus`) are closed.
+- **Row results are not errors:** `stock.set()` and `catalogue.syncProducts()` answer 200 even when rows fail; read each row's `status` and `error`.
+- **Errors:** `storefrontErrorStatus` maps each `details.code` to its HTTP status; `WaysdropException.code`, `.details` and `.retryAfterSeconds` (a 429) carry the rest.
+- **Webhooks (v2):** `storefrontWebhookEventTypes` (`product.updated`, `product.deleted`, `inventory.updated`, `offer.updated`, `store.updated`). After you verify the signature of the raw body, `parseStorefrontWebhookEvent(raw)` returns a sealed `StorefrontWebhookEvent` (switch over `StorefrontInventoryUpdatedEvent` and the others), and `isStorefrontWebhookEvent(decoded, 'inventory.updated')` checks the type of an already decoded event (a type check only). An `inventory.updated` id is `<branchId>:<item id>`, not a UUID. On `store.updated`, read every list in `reload` again.
+
 ### Wallet & payments
 
 | Method                                    | HTTP                                            | Returns                   |

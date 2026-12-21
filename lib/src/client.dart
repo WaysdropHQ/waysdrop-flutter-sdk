@@ -5,9 +5,21 @@ import 'package:http/http.dart' as http;
 import 'errors.dart';
 import 'json.dart';
 import 'multi_stop.dart';
+import 'storefront.dart';
 import 'types.dart';
 
 final _idempotencyKey = RegExp(r'^[A-Za-z0-9_.:-]{1,255}$');
+
+/// What [StorefrontApi] sends through (see `WaysdropClient._storefrontSend`).
+typedef StorefrontTransport = Future<dynamic> Function(
+  String method,
+  String path, {
+  Object? body,
+  Map<String, dynamic>? query,
+  String? shopperToken,
+  bool shopperRequired,
+  String? idempotencyKey,
+});
 
 class WaysdropClient {
   WaysdropClient({
@@ -30,6 +42,11 @@ class WaysdropClient {
   final Duration timeout;
   final String? displayCurrency;
   final String? correlationId;
+
+  /// The Storefront API (`/api/stores`, API 3.1.0): sell your own stores on
+  /// your own site. Secret key only. Its routes never take the client's
+  /// display currency: pass `currency` where a call has it.
+  late final StorefrontApi storefront = StorefrontApi(_storefrontSend);
 
   Future<AccountSummary> getAccount() async =>
       castData(await _get('/api/account'), AccountSummary.fromJson)!;
@@ -227,6 +244,41 @@ class WaysdropClient {
     return c != null ? {'currency': c} : null;
   }
 
+  /// The transport of [storefront]: no display currency is ever added, a
+  /// malformed [idempotencyKey] and an empty required [shopperToken] throw
+  /// [ArgumentError] before any request, and the shopper token goes in the
+  /// `X-Shopper-Token` header only.
+  Future<dynamic> _storefrontSend(
+    String method,
+    String path, {
+    Object? body,
+    Map<String, dynamic>? query,
+    String? shopperToken,
+    bool shopperRequired = false,
+    String? idempotencyKey,
+  }) {
+    if (idempotencyKey != null && !_idempotencyKey.hasMatch(idempotencyKey)) {
+      throw ArgumentError.value(idempotencyKey, 'idempotencyKey',
+          r'must match ^[A-Za-z0-9_.:-]{1,255}$');
+    }
+    // A token that is given must be non-empty; a required one must be given.
+    if (shopperToken == null ? shopperRequired : shopperToken.isEmpty) {
+      throw ArgumentError.value('', 'shopperToken',
+          'shopperToken is required: sign the shopper in first');
+    }
+    return _request(
+      method,
+      path,
+      body: body,
+      // An empty query would leave a bare `?` on the URL.
+      query: (query == null || query.isEmpty) ? null : query,
+      extraHeaders: {
+        if (shopperToken != null) 'X-Shopper-Token': shopperToken,
+        if (idempotencyKey != null) 'Idempotency-Key': idempotencyKey,
+      },
+    );
+  }
+
   Future<dynamic> _get(String path, {Map<String, String>? query}) =>
       _request('GET', path, query: query);
 
@@ -237,8 +289,8 @@ class WaysdropClient {
   Future<dynamic> _request(
     String method,
     String path, {
-    Map<String, dynamic>? body,
-    Map<String, String>? query,
+    Object? body,
+    Map<String, dynamic>? query,
     Map<String, String>? extraHeaders,
   }) async {
     final uri = Uri.parse('$_baseUrl$path').replace(queryParameters: query);

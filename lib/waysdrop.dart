@@ -1,6 +1,9 @@
 export 'src/json.dart';
 export 'src/money.dart';
 export 'src/multi_stop.dart';
+export 'src/storefront.dart';
+export 'src/storefront_types.dart';
+export 'src/storefront_webhooks.dart';
 export 'src/types.dart';
 export 'src/client.dart';
 export 'src/errors.dart';
