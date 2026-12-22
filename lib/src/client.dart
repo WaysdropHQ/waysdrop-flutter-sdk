@@ -10,6 +10,12 @@ import 'types.dart';
 
 final _idempotencyKey = RegExp(r'^[A-Za-z0-9_.:-]{1,255}$');
 
+void _checkIdempotencyKey(String key) {
+  if (_idempotencyKey.hasMatch(key)) return;
+  throw ArgumentError.value(
+      key, 'idempotencyKey', r'must match ^[A-Za-z0-9_.:-]{1,255}$');
+}
+
 /// What [StorefrontApi] sends through (see `WaysdropClient._storefrontSend`).
 typedef StorefrontTransport = Future<dynamic> Function(
   String method,
@@ -94,15 +100,31 @@ class WaysdropClient {
         PricingResponse.fromJson,
       )!;
 
+  /// Create a delivery (`POST /api/request`).
+  ///
+  /// [idempotencyKey] (optional, `^[A-Za-z0-9_.:-]{1,255}$`; a bad one fails
+  /// with [ArgumentError] before any request) makes a retry safe: use one per
+  /// delivery and send the same one on every retry. A repeat returns the first
+  /// delivery and charges nothing again; without a key every call creates one.
   Future<CreateDeliveryResponse> createDeliveryRequest(
     Map<String, dynamic> body, {
     String? currency,
-  }) async =>
-      castData(
-        await _post('/api/request', _withCurrency(body, currency),
-            currency: currency),
-        CreateDeliveryResponse.fromJson,
-      )!;
+    String? idempotencyKey,
+  }) async {
+    if (idempotencyKey != null) _checkIdempotencyKey(idempotencyKey);
+    return castData(
+      await _request(
+        'POST',
+        '/api/request',
+        body: _withCurrency(body, currency),
+        query: _currencyQuery(currency),
+        extraHeaders: {
+          if (idempotencyKey != null) 'Idempotency-Key': idempotencyKey,
+        },
+      ),
+      CreateDeliveryResponse.fromJson,
+    )!;
+  }
 
   Future<CancelDeliveryResponse> cancelDeliveryRequest(
           String deliveryId) async =>
@@ -200,10 +222,7 @@ class WaysdropClient {
     required String idempotencyKey,
     String? currency,
   }) async {
-    if (!_idempotencyKey.hasMatch(idempotencyKey)) {
-      throw ArgumentError.value(idempotencyKey, 'idempotencyKey',
-          r'must match ^[A-Za-z0-9_.:-]{1,255}$');
-    }
+    _checkIdempotencyKey(idempotencyKey);
     return castData(
       await _request(
         'POST',
@@ -257,10 +276,7 @@ class WaysdropClient {
     bool shopperRequired = false,
     String? idempotencyKey,
   }) {
-    if (idempotencyKey != null && !_idempotencyKey.hasMatch(idempotencyKey)) {
-      throw ArgumentError.value(idempotencyKey, 'idempotencyKey',
-          r'must match ^[A-Za-z0-9_.:-]{1,255}$');
-    }
+    if (idempotencyKey != null) _checkIdempotencyKey(idempotencyKey);
     // A token that is given must be non-empty; a required one must be given.
     if (shopperToken == null ? shopperRequired : shopperToken.isEmpty) {
       throw ArgumentError.value('', 'shopperToken',

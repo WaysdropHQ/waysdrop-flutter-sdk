@@ -459,6 +459,40 @@ void main() {
     }
   });
 
+  group('createDeliveryRequest', () {
+    const body = {'origin': 'Ikeja, Lagos', 'destination': 'Lekki, Lagos'};
+    final created = ok({'id': 'p2p-1', 'status': 'PENDING', 'deliveryId': 'd-1'});
+
+    test('sends its optional idempotency key', () async {
+      final stub = Stub(201, created);
+      final out = await stub.client().createDeliveryRequest(body,
+          currency: 'NGN', idempotencyKey: 'order-48291');
+      final request = stub.requests.single;
+      expect(request.url.toString(), '$base/api/request?currency=NGN');
+      expect(request.headers['Idempotency-Key'], 'order-48291');
+      expect(stub.body, {...body, 'currency': 'NGN'});
+      expect(out.deliveryId, 'd-1');
+    });
+
+    test('sends no key when none is given', () async {
+      final stub = Stub(201, created);
+      await stub.client().createDeliveryRequest(body);
+      expect(stub.requests.single.headers.containsKey('Idempotency-Key'),
+          isFalse);
+    });
+
+    test('refuses a bad key before any request', () async {
+      for (final bad in ['', 'has space', 'x' * 256, 'emoji-✓']) {
+        final stub = Stub(201, created);
+        await expectLater(
+          stub.client().createDeliveryRequest(body, idempotencyKey: bad),
+          throwsArgumentError,
+        );
+        expect(stub.requests, isEmpty);
+      }
+    });
+  });
+
   group('errors', () {
     test('422 RECIPIENT_PHONE_REQUIRED is typed and names the drop-off',
         () async {

@@ -111,10 +111,12 @@ final pricing = await client.getPricing(
 
 | Method                                    | HTTP                           | Returns                  |
 | ----------------------------------------- | ------------------------------ | ------------------------ |
-| `createDeliveryRequest(body, {currency})` | `POST /api/request`            | `CreateDeliveryResponse` |
+| `createDeliveryRequest(body, {currency, idempotencyKey})` | `POST /api/request`            | `CreateDeliveryResponse` |
 | `cancelDeliveryRequest(deliveryId)`       | `POST /api/request/:id/cancel` | `CancelDeliveryResponse` |
 | `listDeliveries({params})`                | `GET /api/deliveries`          | `ListDeliveriesResponse` |
 | `getDelivery(deliveryId, {currency})`     | `GET /api/deliveries/:id`      | `DeliveryDetail`         |
+
+To make a retry of a create safe, pass one `idempotencyKey` per delivery and send the same key on every retry: a repeat returns the first delivery and charges nothing again.
 
 `listDeliveries` accepts a `Map<String, String>` with keys like `status`, `search`, `page`, `limit`.
 

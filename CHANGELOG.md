@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.4.0 (API 3.1.0) - 2026-12-23
+
+- **Safe retries on `createDeliveryRequest`.** The optional `idempotencyKey` sends `Idempotency-Key` on `POST /api/request`. Use one per delivery and send the same key on every retry: a repeat returns the first delivery and charges nothing again. Never reuse a key for another delivery. The key is `^[A-Za-z0-9_.:-]{1,255}$`, checked before any request, as on the other calls. Calls without a key are unchanged, and every one of them creates a delivery. A malformed key throws `ArgumentError`.
+
 ## 2.3.0 (API 3.1.0) - 2026-12-21
 
 - **Webhooks v2 verification.** `verifyWebhookV2(rawBody, header, secrets, {toleranceSeconds, now})` checks the `Waysdrop-Signature` header (`t=<unix s>,v1=<hex>[,v1=…]`, HMAC-SHA256 over `t + "." + rawBody`) with a constant-time compare, accepts any `v1` against any of your secrets (rotation), and refuses a timestamp more than 300 s (default) from now. `constructWebhookEventV2` does the same and returns the parsed `WebhookEventV2`.
