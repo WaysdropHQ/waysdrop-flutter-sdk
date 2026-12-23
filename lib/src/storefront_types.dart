@@ -395,6 +395,7 @@ class StorefrontProduct {
     required this.options,
     required this.variants,
     required this.needsChoices,
+    this.takesPriceOffers = false,
     required this.weightGrams,
     required this.updatedAt,
   });
@@ -410,6 +411,9 @@ class StorefrontProduct {
   final List<StorefrontProductOption> options;
   final List<StorefrontVariant> variants;
   final bool needsChoices;
+
+  /// A signed-in shopper can offer a lower price now (`priceOffers.make`).
+  final bool takesPriceOffers;
   final int weightGrams;
   final String updatedAt;
 
@@ -426,6 +430,7 @@ class StorefrontProduct {
         options: _list(json['options'], StorefrontProductOption.fromJson),
         variants: _list(json['variants'], StorefrontVariant.fromJson),
         needsChoices: json['needsChoices'] as bool,
+        takesPriceOffers: json['takesPriceOffers'] as bool,
         weightGrams: _int(json['weightGrams']),
         updatedAt: json['updatedAt'] as String,
       );
@@ -924,35 +929,50 @@ class StorefrontBagItemOption {
   final String optionId;
   final List<String> itemIds;
 
+  factory StorefrontBagItemOption.fromJson(Map<String, dynamic> json) =>
+      StorefrontBagItemOption(
+          optionId: json['optionId'] as String,
+          itemIds: _strings(json['itemIds']));
+
   Map<String, dynamic> toJson() => {'optionId': optionId, 'itemIds': itemIds};
 }
 
 /// One line of a bag: a `variantId` (with an optional `productId`), or a
 /// `productId` alone.
 final class StorefrontBagItem {
-  const StorefrontBagItem._(
-      this._variantId, this._productId, this.quantity, this.options);
+  const StorefrontBagItem._(this._variantId, this._productId, this.quantity,
+      this.options, this.priceOfferId);
 
   const StorefrontBagItem.variant(String variantId,
       {required int quantity,
       String? productId,
-      List<StorefrontBagItemOption>? options})
-      : this._(variantId, productId, quantity, options);
+      List<StorefrontBagItemOption>? options,
+      String? priceOfferId})
+      : this._(variantId, productId, quantity, options, priceOfferId);
 
   const StorefrontBagItem.product(String productId,
-      {required int quantity, List<StorefrontBagItemOption>? options})
-      : this._(null, productId, quantity, options);
+      {required int quantity,
+      List<StorefrontBagItemOption>? options,
+      String? priceOfferId})
+      : this._(null, productId, quantity, options, priceOfferId);
 
   final String? _variantId;
   final String? _productId;
   final int quantity;
   final List<StorefrontBagItemOption>? options;
 
+  /// Buy at the price agreed on this offer ([StorefrontPriceOffer.canOrder]).
+  /// Needs the shopper token and the offer's own variant, options and quantity.
+  /// The line is sold at the agreed price or refused, never at the full price
+  /// instead.
+  final String? priceOfferId;
+
   Map<String, dynamic> toJson() => _compact({
         'variantId': _variantId,
         'productId': _productId,
         'quantity': quantity,
         'options': options?.map((o) => o.toJson()).toList(),
+        'priceOfferId': priceOfferId,
       });
 }
 
@@ -1040,19 +1060,28 @@ class StorefrontQuoteRequest {
 
 class StorefrontLineIssue {
   const StorefrontLineIssue(
-      {required this.code, required this.message, required this.available});
+      {required this.code,
+      required this.message,
+      required this.available,
+      this.reason});
 
   /// `INSUFFICIENT_STOCK`, `PRODUCT_UNAVAILABLE`, `STORE_UNAVAILABLE`,
-  /// `DELIVERY_BLOCKED`, `PICKUP_UNAVAILABLE`, `INVALID_OPTIONS` (open).
+  /// `DELIVERY_BLOCKED`, `PICKUP_UNAVAILABLE`, `INVALID_OPTIONS`,
+  /// `PRICE_OFFER_UNAVAILABLE` (open).
   final String code;
   final String message;
   final int? available;
+
+  /// On `PRICE_OFFER_UNAVAILABLE`: `EXPIRED`, `QUANTITY_CHANGED`,
+  /// `PRODUCT_CHANGED`, `CURRENCY`, `IN_USE` (open).
+  final String? reason;
 
   factory StorefrontLineIssue.fromJson(Map<String, dynamic> json) =>
       StorefrontLineIssue(
         code: json['code'] as String,
         message: json['message'] as String,
         available: _intOrNull(json['available']),
+        reason: json['reason'] as String?,
       );
 }
 
@@ -1079,6 +1108,8 @@ class StorefrontBagLine {
     required this.gross,
     required this.discount,
     required this.net,
+    this.priceSource = 'LIST',
+    this.priceOfferId,
     required this.giftOfferId,
     required this.issue,
   });
@@ -1092,6 +1123,13 @@ class StorefrontBagLine {
   final MoneyWire gross;
   final MoneyWire discount;
   final MoneyWire net;
+
+  /// `LIST` (the store's price), `OFFER` (a deal, offer or gift), `PRICE_OFFER`
+  /// (an agreed price) (open).
+  final String priceSource;
+
+  /// Set only when [priceSource] is `PRICE_OFFER`.
+  final String? priceOfferId;
   final String? giftOfferId;
   final StorefrontLineIssue? issue;
 
@@ -1107,6 +1145,8 @@ class StorefrontBagLine {
         gross: MoneyWire.fromJson(json['gross'] as Map<String, dynamic>),
         discount: MoneyWire.fromJson(json['discount'] as Map<String, dynamic>),
         net: MoneyWire.fromJson(json['net'] as Map<String, dynamic>),
+        priceSource: json['priceSource'] as String,
+        priceOfferId: json['priceOfferId'] as String?,
         giftOfferId: json['giftOfferId'] as String?,
         issue: castData(json['issue'], StorefrontLineIssue.fromJson),
       );
@@ -1705,6 +1745,8 @@ class StorefrontOrderItem {
     required this.quantity,
     required this.gift,
     required this.total,
+    this.priceSource = 'LIST',
+    this.priceOfferId,
   });
 
   final String orderItemId;
@@ -1713,6 +1755,10 @@ class StorefrontOrderItem {
   final String name;
   final int quantity;
   final bool gift;
+
+  /// As [StorefrontBagLine.priceSource].
+  final String priceSource;
+  final String? priceOfferId;
   final MoneyWire? total;
 
   factory StorefrontOrderItem.fromJson(Map<String, dynamic> json) =>
@@ -1724,6 +1770,8 @@ class StorefrontOrderItem {
         quantity: _int(json['quantity']),
         gift: json['gift'] as bool,
         total: _money(json['total']),
+        priceSource: json['priceSource'] as String,
+        priceOfferId: json['priceOfferId'] as String?,
       );
 }
 
@@ -2099,4 +2147,314 @@ class ListStorefrontProductsParams {
   final List<String> ids;
   final DateTime? updatedSince;
   final String? currency;
+}
+
+// ---------------------------------------------------------------- price offers
+
+/// How long each side has to answer, and how long an agreed price is held.
+class StorefrontPriceOfferWindows {
+  const StorefrontPriceOfferWindows({
+    required this.storeReplyHours,
+    required this.customerReplyHours,
+    required this.holdHours,
+  });
+
+  final int storeReplyHours;
+  final int customerReplyHours;
+  final int holdHours;
+
+  factory StorefrontPriceOfferWindows.fromJson(Map<String, dynamic> json) =>
+      StorefrontPriceOfferWindows(
+        storeReplyHours: _int(json['storeReplyHours']),
+        customerReplyHours: _int(json['customerReplyHours']),
+        holdHours: _int(json['holdHours']),
+      );
+}
+
+/// Offers left today on a product; [from] is when the next opens, with none
+/// left.
+class StorefrontPriceOfferTriesLeft {
+  const StorefrontPriceOfferTriesLeft({
+    required this.left,
+    required this.max,
+    required this.from,
+  });
+
+  final int left;
+  final int max;
+  final String? from;
+
+  factory StorefrontPriceOfferTriesLeft.fromJson(Map<String, dynamic> json) =>
+      StorefrontPriceOfferTriesLeft(
+        left: _int(json['left']),
+        max: _int(json['max']),
+        from: json['from'] as String?,
+      );
+}
+
+/// The prices a shopper may offer for an item.
+class StorefrontPriceOfferBounds {
+  const StorefrontPriceOfferBounds({
+    required this.productId,
+    required this.variantId,
+    required this.quantity,
+    required this.listUnitPrice,
+    required this.minUnitPrice,
+    required this.maxUnitPrice,
+    required this.step,
+    required this.triesLeft,
+    required this.windows,
+  });
+
+  final String productId;
+  final String? variantId;
+  final int quantity;
+  final MoneyWire listUnitPrice;
+
+  /// Waysdrop's rule for every store, never the store's own lowest price.
+  final MoneyWire minUnitPrice;
+  final MoneyWire maxUnitPrice;
+  final MoneyWire step;
+  final StorefrontPriceOfferTriesLeft triesLeft;
+  final StorefrontPriceOfferWindows windows;
+
+  factory StorefrontPriceOfferBounds.fromJson(Map<String, dynamic> json) =>
+      StorefrontPriceOfferBounds(
+        productId: json['productId'] as String,
+        variantId: json['variantId'] as String?,
+        quantity: _int(json['quantity']),
+        listUnitPrice:
+            MoneyWire.fromJson(json['listUnitPrice'] as Map<String, dynamic>),
+        minUnitPrice:
+            MoneyWire.fromJson(json['minUnitPrice'] as Map<String, dynamic>),
+        maxUnitPrice:
+            MoneyWire.fromJson(json['maxUnitPrice'] as Map<String, dynamic>),
+        step: MoneyWire.fromJson(json['step'] as Map<String, dynamic>),
+        triesLeft: StorefrontPriceOfferTriesLeft.fromJson(
+            json['triesLeft'] as Map<String, dynamic>),
+        windows: StorefrontPriceOfferWindows.fromJson(
+            json['windows'] as Map<String, dynamic>),
+      );
+}
+
+/// What an offer is for: a variant, or a product without variants.
+final class StorefrontPriceOfferItem {
+  const StorefrontPriceOfferItem.variant(String variantId,
+      {required this.quantity, String? productId})
+      : _variantId = variantId,
+        _productId = productId;
+
+  const StorefrontPriceOfferItem.product(String productId,
+      {required this.quantity})
+      : _variantId = null,
+        _productId = productId;
+
+  final String? _variantId;
+  final String? _productId;
+  final int quantity;
+
+  Map<String, dynamic> toJson() => _compact({
+        'variantId': _variantId,
+        'productId': _productId,
+        'quantity': quantity,
+      });
+}
+
+class StorefrontMakePriceOfferRequest {
+  const StorefrontMakePriceOfferRequest(
+      {required this.item, required this.unitPriceMinor, this.options});
+
+  final StorefrontPriceOfferItem item;
+
+  /// The price for ONE, in minor units of the listed price's currency.
+  final String unitPriceMinor;
+  final List<StorefrontBagItemOption>? options;
+
+  Map<String, dynamic> toJson() => {
+        ...item.toJson(),
+        'unitPriceMinor': unitPriceMinor,
+        if (options != null)
+          'options': options!.map((o) => o.toJson()).toList(),
+      };
+}
+
+enum StorefrontPriceOfferDeclineReason {
+  priceTooHigh('PRICE_TOO_HIGH'),
+  other('OTHER');
+
+  const StorefrontPriceOfferDeclineReason(this.wire);
+  final String wire;
+}
+
+/// The lowest and highest price for one the shopper can answer with.
+class StorefrontPriceOfferRange {
+  const StorefrontPriceOfferRange({
+    required this.min,
+    required this.max,
+  });
+
+  final MoneyWire min;
+  final MoneyWire max;
+
+  factory StorefrontPriceOfferRange.fromJson(Map<String, dynamic> json) =>
+      StorefrontPriceOfferRange(
+        min: MoneyWire.fromJson(json['min'] as Map<String, dynamic>),
+        max: MoneyWire.fromJson(json['max'] as Map<String, dynamic>),
+      );
+}
+
+/// Whether the shopper can make another offer on the item, and [from] when.
+class StorefrontPriceOfferTryAgain {
+  const StorefrontPriceOfferTryAgain({
+    required this.allowed,
+    required this.from,
+    required this.reason,
+    required this.left,
+  });
+
+  final bool allowed;
+  final String? from;
+  final String? reason;
+  final int left;
+
+  factory StorefrontPriceOfferTryAgain.fromJson(Map<String, dynamic> json) =>
+      StorefrontPriceOfferTryAgain(
+        allowed: json['allowed'] as bool,
+        from: json['from'] as String?,
+        reason: json['reason'] as String?,
+        left: _int(json['left']),
+      );
+}
+
+/// One step of a price offer.
+class StorefrontPriceOfferStep {
+  const StorefrontPriceOfferStep({
+    required this.by,
+    required this.action,
+    required this.unitPrice,
+    required this.at,
+  });
+
+  /// `SHOPPER`, `STORE`, `SYSTEM` (open).
+  final String by;
+  final String action;
+  final MoneyWire? unitPrice;
+  final String at;
+
+  factory StorefrontPriceOfferStep.fromJson(Map<String, dynamic> json) =>
+      StorefrontPriceOfferStep(
+        by: json['by'] as String,
+        action: json['action'] as String,
+        unitPrice: _money(json['unitPrice']),
+        at: json['at'] as String,
+      );
+}
+
+/// A price negotiated for one item: for exactly this variant, options and
+/// quantity.
+class StorefrontPriceOffer {
+  const StorefrontPriceOffer({
+    required this.id,
+    required this.status,
+    required this.branchId,
+    required this.productId,
+    required this.variantId,
+    required this.name,
+    required this.image,
+    required this.variantNames,
+    required this.options,
+    required this.quantity,
+    required this.listUnitPrice,
+    required this.shopperLastPrice,
+    required this.storeLastPrice,
+    required this.agreedUnitPrice,
+    required this.replyBy,
+    required this.holdUntil,
+    required this.windows,
+    required this.declineReason,
+    required this.counterRange,
+    required this.actions,
+    required this.canOrder,
+    required this.orderId,
+    required this.tryAgain,
+    required this.history,
+    required this.createdAt,
+  });
+
+  final String id;
+
+  /// Open: `AWAITING_STORE`, `AWAITING_CUSTOMER`, `ACCEPTED`. Ended: `USED`,
+  /// `LAPSED`, `DECLINED`, `WITHDRAWN`, `EXPIRED`, `CANCELLED`. Treat an unknown
+  /// value as ended.
+  final String status;
+
+  /// The store or branch that sells the item.
+  final String branchId;
+  final String productId;
+  final String? variantId;
+  final String name;
+  final String? image;
+  final List<String> variantNames;
+  final List<StorefrontBagItemOption> options;
+  final int quantity;
+  final MoneyWire listUnitPrice;
+  final MoneyWire? shopperLastPrice;
+  final MoneyWire? storeLastPrice;
+  final MoneyWire? agreedUnitPrice;
+
+  /// Whoever's turn it is answers before this.
+  final String? replyBy;
+
+  /// The agreed price can be bought until this.
+  final String? holdUntil;
+  final StorefrontPriceOfferWindows windows;
+  final String? declineReason;
+  final StorefrontPriceOfferRange? counterRange;
+
+  /// What the shopper can do now: `ACCEPT`, `COUNTER`, `DECLINE`, `WITHDRAW`
+  /// (open).
+  final List<String> actions;
+
+  /// Send [id] as the `priceOfferId` of a bag item to buy at the agreed price.
+  final bool canOrder;
+
+  /// The unpaid order holding the price; when it is cancelled the price is
+  /// free again.
+  final String? orderId;
+  final StorefrontPriceOfferTryAgain? tryAgain;
+  final List<StorefrontPriceOfferStep> history;
+  final String createdAt;
+
+  factory StorefrontPriceOffer.fromJson(Map<String, dynamic> json) =>
+      StorefrontPriceOffer(
+        id: json['id'] as String,
+        status: json['status'] as String,
+        branchId: json['branchId'] as String,
+        productId: json['productId'] as String,
+        variantId: json['variantId'] as String?,
+        name: json['name'] as String,
+        image: json['image'] as String?,
+        variantNames: _strings(json['variantNames']),
+        options: _list(json['options'], StorefrontBagItemOption.fromJson),
+        quantity: _int(json['quantity']),
+        listUnitPrice:
+            MoneyWire.fromJson(json['listUnitPrice'] as Map<String, dynamic>),
+        shopperLastPrice: _money(json['shopperLastPrice']),
+        storeLastPrice: _money(json['storeLastPrice']),
+        agreedUnitPrice: _money(json['agreedUnitPrice']),
+        replyBy: json['replyBy'] as String?,
+        holdUntil: json['holdUntil'] as String?,
+        windows: StorefrontPriceOfferWindows.fromJson(
+            json['windows'] as Map<String, dynamic>),
+        declineReason: json['declineReason'] as String?,
+        counterRange:
+            castData(json['counterRange'], StorefrontPriceOfferRange.fromJson),
+        actions: _strings(json['actions']),
+        canOrder: json['canOrder'] as bool,
+        orderId: json['orderId'] as String?,
+        tryAgain:
+            castData(json['tryAgain'], StorefrontPriceOfferTryAgain.fromJson),
+        history: _list(json['history'], StorefrontPriceOfferStep.fromJson),
+        createdAt: json['createdAt'] as String,
+      );
 }

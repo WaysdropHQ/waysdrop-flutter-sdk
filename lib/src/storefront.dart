@@ -1,5 +1,5 @@
 // The Storefront API client (`client.storefront`): `catalogue`, `stock`,
-// `shoppers`, `orders` and `returns`. No call adds the client's display
+// `shoppers`, `orders`, `returns` and `priceOffers`. No call adds the client's display
 // currency. A malformed idempotency key and an empty shopper token throw an
 // [ArgumentError] before any request (a missing one is a compile error: the
 // arguments are `required`).
@@ -8,14 +8,15 @@ import 'client.dart' show StorefrontTransport;
 import 'json.dart';
 import 'storefront_types.dart';
 
-/// `client.storefront`: the five groups.
+/// `client.storefront`: the six groups.
 class StorefrontApi {
   StorefrontApi(StorefrontTransport send)
       : catalogue = StorefrontCatalogue._(send),
         stock = StorefrontStock._(send),
         shoppers = StorefrontShoppers._(send),
         orders = StorefrontOrders._(send),
-        returns = StorefrontReturns._(send);
+        returns = StorefrontReturns._(send),
+        priceOffers = StorefrontPriceOffers._(send);
 
   /// Stores, branches, products, offers and product sync.
   final StorefrontCatalogue catalogue;
@@ -31,6 +32,9 @@ class StorefrontApi {
 
   /// An order's return: status, quote, booking.
   final StorefrontReturns returns;
+
+  /// Prices a shopper offers your store.
+  final StorefrontPriceOffers priceOffers;
 }
 
 String _seg(String value) => Uri.encodeComponent(value);
@@ -330,4 +334,125 @@ class StorefrontReturns {
             idempotencyKey: idempotencyKey),
         StorefrontReturn.fromJson,
       )!;
+}
+
+// ---------------------------------------------------------------- price offers
+
+/// Prices a shopper offers your store ("offers" elsewhere are promotions). Your
+/// store answers in Waysdrop, not here. Every call needs the shopper token;
+/// those that change something also need an idempotency key and a phone sign-in.
+class StorefrontPriceOffers {
+  StorefrontPriceOffers._(this._send);
+
+  final StorefrontTransport _send;
+
+  String _path(String storeId, [String rest = '']) =>
+      _storePath(storeId, '/price-offers$rest');
+
+  Future<StorefrontPriceOffer> _write(String path, Map<String, dynamic>? body,
+          String shopperToken, String idempotencyKey) async =>
+      castData(
+        await _send('POST', path,
+            body: body,
+            shopperToken: shopperToken,
+            shopperRequired: true,
+            idempotencyKey: idempotencyKey),
+        StorefrontPriceOffer.fromJson,
+      )!;
+
+  /// `GET .../price-offers/bounds`: the prices the shopper may offer for an
+  /// item.
+  Future<StorefrontPriceOfferBounds> bounds(
+    String storeId,
+    StorefrontPriceOfferItem item, {
+    required String shopperToken,
+  }) async =>
+      castData(
+        await _send('GET', _path(storeId, '/bounds'),
+            query: {for (final e in item.toJson().entries) e.key: '${e.value}'},
+            shopperToken: shopperToken,
+            shopperRequired: true),
+        StorefrontPriceOfferBounds.fromJson,
+      )!;
+
+  /// `POST .../price-offers`: offer the store a price. It can come back already
+  /// answered.
+  Future<StorefrontPriceOffer> make(
+    String storeId,
+    StorefrontMakePriceOfferRequest body, {
+    required String shopperToken,
+    required String idempotencyKey,
+  }) =>
+      _write(_path(storeId), body.toJson(), shopperToken, idempotencyKey);
+
+  /// `GET .../price-offers`: the shopper's price offers at this store, newest
+  /// first.
+  Future<StorefrontPage<StorefrontPriceOffer>> list(
+    String storeId, {
+    required String shopperToken,
+    int? limit,
+    String? cursor,
+  }) async =>
+      _pageOf(
+        await _send('GET', _path(storeId),
+            query: _page(limit, cursor),
+            shopperToken: shopperToken,
+            shopperRequired: true),
+        StorefrontPriceOffer.fromJson,
+      );
+
+  /// `GET .../price-offers/{offerId}`.
+  Future<StorefrontPriceOffer> get(String storeId, String offerId,
+          {required String shopperToken}) async =>
+      castData(
+        await _send('GET', _path(storeId, '/${_seg(offerId)}'),
+            shopperToken: shopperToken, shopperRequired: true),
+        StorefrontPriceOffer.fromJson,
+      )!;
+
+  /// Agree to the store's price.
+  Future<StorefrontPriceOffer> accept(
+    String storeId,
+    String offerId, {
+    required String shopperToken,
+    required String idempotencyKey,
+  }) =>
+      _write(_path(storeId, '/${_seg(offerId)}/accept'), null, shopperToken,
+          idempotencyKey);
+
+  /// Answer the store with another price for one, within `counterRange`.
+  Future<StorefrontPriceOffer> counter(
+    String storeId,
+    String offerId, {
+    required String unitPriceMinor,
+    required String shopperToken,
+    required String idempotencyKey,
+  }) =>
+      _write(_path(storeId, '/${_seg(offerId)}/counter'),
+          {'unitPriceMinor': unitPriceMinor}, shopperToken, idempotencyKey);
+
+  /// End the offer. A [note] (at most 200 characters) needs a [reason].
+  Future<StorefrontPriceOffer> decline(
+    String storeId,
+    String offerId, {
+    StorefrontPriceOfferDeclineReason? reason,
+    String? note,
+    required String shopperToken,
+    required String idempotencyKey,
+  }) =>
+      _write(
+          _path(storeId, '/${_seg(offerId)}/decline'),
+          _query({'reason': reason?.wire, 'note': note}),
+          shopperToken,
+          idempotencyKey);
+
+  /// Take the offer back, or give up an agreed price no order holds.
+  Future<StorefrontPriceOffer> withdraw(
+    String storeId,
+    String offerId, {
+    required String shopperToken,
+    required String idempotencyKey,
+  }) =>
+      _write(_path(storeId, '/${_seg(offerId)}/withdraw'), null, shopperToken,
+          idempotencyKey);
 }

@@ -552,6 +552,143 @@ void main() {
     }
   });
 
+  // Price offers: paths, headers and bodies; nothing is sent without a token or
+  // a key.
+  test('price offers send the right paths, headers and bodies', () async {
+    final offer = {
+      'id': 'o1',
+      'status': 'ACCEPTED',
+      'branchId': store,
+      'productId': 'p1',
+      'variantId': 'v1',
+      'name': 'Shirt',
+      'image': null,
+      'variantNames': ['Red'],
+      'options': <Object>[],
+      'quantity': 2,
+      'listUnitPrice': money('1000000'),
+      'shopperLastPrice': money('900000'),
+      'storeLastPrice': money('950000'),
+      'agreedUnitPrice': money('950000'),
+      'replyBy': null,
+      'holdUntil': '2026-12-24T10:00:00.000Z',
+      'windows': {
+        'storeReplyHours': 24,
+        'customerReplyHours': 24,
+        'holdHours': 24
+      },
+      'declineReason': null,
+      'counterRange': null,
+      'actions': ['WITHDRAW'],
+      'canOrder': true,
+      'orderId': null,
+      'tryAgain': null,
+      'history': [
+        {
+          'by': 'SHOPPER',
+          'action': 'OFFER',
+          'unitPrice': money('900000'),
+          'at': '2026-12-23T10:00:00.000Z'
+        }
+      ],
+      'createdAt': '2026-12-23T10:00:00.000Z',
+    };
+    final stub = Stub(200, ok(offer));
+    final po = stub.client(displayCurrency: 'USD').storefront.priceOffers;
+    final got = await po.get(store, 'o1', shopperToken: token);
+    expect(got.canOrder, isTrue);
+    expect(got.agreedUnitPrice!.amountMinor, '950000');
+    expect(got.history.single.by, 'SHOPPER');
+    await po.make(
+        store,
+        const StorefrontMakePriceOfferRequest(
+            item: StorefrontPriceOfferItem.variant('v1', quantity: 2),
+            unitPriceMinor: '900000'),
+        shopperToken: token,
+        idempotencyKey: 'offer-1');
+    await po.accept(store, 'o1',
+        shopperToken: token, idempotencyKey: 'offer-1');
+    await po.counter(store, 'o1',
+        unitPriceMinor: '950000',
+        shopperToken: token,
+        idempotencyKey: 'offer-1');
+    await po.decline(store, 'o1',
+        shopperToken: token, idempotencyKey: 'offer-1');
+    await po.decline(store, 'o1',
+        reason: StorefrontPriceOfferDeclineReason.priceTooHigh,
+        note: 'n',
+        shopperToken: token,
+        idempotencyKey: 'offer-1');
+    await po.withdraw(store, 'o1',
+        shopperToken: token, idempotencyKey: 'offer-1');
+    const at = '/api/stores/$store/price-offers';
+    expect(stub.lines, [
+      'GET $at/o1',
+      'POST $at',
+      'POST $at/o1/accept',
+      'POST $at/o1/counter',
+      'POST $at/o1/decline',
+      'POST $at/o1/decline',
+      'POST $at/o1/withdraw',
+    ]);
+    for (final (i, r) in stub.requests.indexed) {
+      expect(r.headers['X-Shopper-Token'], token);
+      expect(r.headers['Idempotency-Key'], i == 0 ? null : 'offer-1');
+    }
+    expect(stub.body(1),
+        {'variantId': 'v1', 'quantity': 2, 'unitPriceMinor': '900000'});
+    expect(stub.body(3), {'unitPriceMinor': '950000'});
+    expect(stub.body(4), <String, dynamic>{});
+    expect(stub.body(5), {'reason': 'PRICE_TOO_HIGH', 'note': 'n'});
+
+    final sent = stub.requests.length;
+    await expectLater(
+        () => po.get(store, 'o1', shopperToken: ''), throwsArgumentError);
+    await expectLater(
+        () => po.accept(store, 'o1',
+            shopperToken: token, idempotencyKey: 'bad key'),
+        throwsArgumentError);
+    expect(stub.requests.length, sent);
+
+    final page = Stub(200, emptyPage());
+    await page
+        .client()
+        .storefront
+        .priceOffers
+        .list(store, shopperToken: token, limit: 5);
+    expect(page.lines, ['GET $at?limit=5']);
+  });
+
+  test('price offer bounds, and a bag item with its price offer', () async {
+    final stub = Stub(
+        200,
+        ok({
+          'productId': 'p1',
+          'variantId': null,
+          'quantity': 1,
+          'listUnitPrice': money('1000000'),
+          'minUnitPrice': money('500000'),
+          'maxUnitPrice': money('990000'),
+          'step': money('100'),
+          'triesLeft': {'left': 3, 'max': 3, 'from': null},
+          'windows': {
+            'storeReplyHours': 24,
+            'customerReplyHours': 24,
+            'holdHours': 24
+          },
+        }));
+    final b = await stub.client().storefront.priceOffers.bounds(
+        store, const StorefrontPriceOfferItem.product('p1', quantity: 1),
+        shopperToken: token);
+    expect(b.triesLeft.left, 3);
+    expect(stub.lines,
+        ['GET /api/stores/$store/price-offers/bounds?productId=p1&quantity=1']);
+    expect(
+        const StorefrontBagItem.variant('v1', quantity: 2, priceOfferId: 'o1')
+            .toJson(),
+        {'variantId': 'v1', 'quantity': 2, 'priceOfferId': 'o1'});
+  });
+
   // 12. Errors: details.code, extras, Retry-After.
   test('errors carry the code, extras and Retry-After', () async {
     final changed = Stub(
@@ -585,7 +722,7 @@ void main() {
 
   // 13. storefrontErrorStatus agrees with the multi-stop map on shared codes.
   test('storefrontErrorStatus agrees with multiStopErrorStatus', () {
-    expect(storefrontErrorStatus.length, 39);
+    expect(storefrontErrorStatus.length, 45);
     storefrontErrorStatus.forEach((code, status) {
       expect(status, inInclusiveRange(400, 599), reason: code);
       final shared = multiStopErrorStatus[code];
@@ -598,7 +735,7 @@ void main() {
     expect(storefrontErrorStatus['INSUFFICIENT_STOCK'], 409);
   });
 
-  // 14. Webhooks: the five fixtures parse into the typed event; the type check
+  // 14. Webhooks: the six fixtures parse into the typed event; the type check
   // accepts each and refuses the rest.
   test('webhook fixtures parse into the typed event', () {
     expect(storefrontWebhookEventTypes, [
@@ -607,6 +744,7 @@ void main() {
       'inventory.updated',
       'offer.updated',
       'store.updated',
+      'price_offer.updated',
     ]);
     for (final type in storefrontWebhookEventTypes) {
       final raw = fixture(type);
@@ -632,6 +770,9 @@ void main() {
           expect(object.id, isNotEmpty);
         case StorefrontStoreUpdatedEvent(:final object):
           expect(object.reload, ['inventory']);
+        case StorefrontPriceOfferUpdatedEvent(:final object):
+          expect(object.productId, isNotEmpty);
+          expect(object.lastUnitPrice.currency, object.listUnitPrice.currency);
       }
     }
   });
