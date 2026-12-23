@@ -223,6 +223,11 @@ try {
 | `orders.quote(storeId, body, {shopperToken})` | `POST .../quote` | `StorefrontBagQuote` |
 | `orders.create(storeId, body, {shopperToken, idempotencyKey})` | `POST .../orders` | `StorefrontOrderPlaced` |
 | `orders.get(storeId, orderId, {shopperToken})` | `GET .../orders/{orderId}` | `StorefrontOrder` |
+| `priceOffers.bounds(storeId, item, {shopperToken})` | `GET .../price-offers/bounds` | `StorefrontPriceOfferBounds` |
+| `priceOffers.make(storeId, body, {shopperToken, idempotencyKey})` | `POST .../price-offers` | `StorefrontPriceOffer` |
+| `priceOffers.list(storeId, {shopperToken, limit, cursor})` | `GET .../price-offers` | `StorefrontPage<StorefrontPriceOffer>` |
+| `priceOffers.get(storeId, offerId, {shopperToken})` | `GET .../price-offers/{offerId}` | `StorefrontPriceOffer` |
+| `priceOffers.accept` / `counter` / `decline` / `withdraw` | `POST .../price-offers/{offerId}/...` | `StorefrontPriceOffer` |
 | `returns.get(storeId, orderId, {shopperToken})` | `GET .../orders/{orderId}/return` | `StorefrontReturn` |
 | `returns.quote(storeId, orderId, body, {shopperToken})` | `POST .../orders/{orderId}/return/quote` | `StorefrontReturnQuote` |
 | `returns.book(storeId, orderId, body, {shopperToken, idempotencyKey})` | `POST .../orders/{orderId}/return` | `StorefrontReturn` |
@@ -290,7 +295,7 @@ try {
 - **Open enums:** what the server sends back (`status`, `stockState`, error codes, ...) is a `String`, so a value the SDK does not know yet never fails a parse. Request enums (`StorefrontReturnReason`, `StorefrontDeliverySpeed`, `StorefrontSyncStatus`) are closed.
 - **Row results are not errors:** `stock.set()` and `catalogue.syncProducts()` answer 200 even when rows fail; read each row's `status` and `error`.
 - **Errors:** `storefrontErrorStatus` maps each `details.code` to its HTTP status; `WaysdropException.code`, `.details` and `.retryAfterSeconds` (a 429) carry the rest.
-- **Webhooks (v2):** `storefrontWebhookEventTypes` (`product.updated`, `product.deleted`, `inventory.updated`, `offer.updated`, `store.updated`). After you verify the signature of the raw body, `parseStorefrontWebhookEvent(raw)` returns a sealed `StorefrontWebhookEvent` (switch over `StorefrontInventoryUpdatedEvent` and the others), and `isStorefrontWebhookEvent(decoded, 'inventory.updated')` checks the type of an already decoded event (a type check only). An `inventory.updated` id is `<branchId>:<item id>`, not a UUID. On `store.updated`, read every list in `reload` again.
+- **Webhooks (v2):** `storefrontWebhookEventTypes` (`product.updated`, `product.deleted`, `inventory.updated`, `offer.updated`, `store.updated`, `price_offer.updated`). After you verify the signature of the raw body, `parseStorefrontWebhookEvent(raw)` returns a sealed `StorefrontWebhookEvent` (switch over `StorefrontInventoryUpdatedEvent` and the others), and `isStorefrontWebhookEvent(decoded, 'inventory.updated')` checks the type of an already decoded event (a type check only). An `inventory.updated` id is `<branchId>:<item id>`, not a UUID. On `store.updated`, read every list in `reload` again.
 
 ### Wallet & payments
 

@@ -4,6 +4,10 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'json.dart';
+import 'multi_stop.dart';
+import 'storefront_types.dart' show StorefrontPriceOffer;
+
 /// The Storefront webhook v2 event types, in this order.
 const storefrontWebhookEventTypes = <String>[
   'product.updated',
@@ -11,6 +15,7 @@ const storefrontWebhookEventTypes = <String>[
   'inventory.updated',
   'offer.updated',
   'store.updated',
+  'price_offer.updated',
 ];
 
 final _eventTypes = storefrontWebhookEventTypes.toSet();
@@ -144,6 +149,64 @@ class StorefrontStoreEventObject {
       );
 }
 
+/// A price offer after one change. It never says who the shopper is.
+class StorefrontPriceOfferEventObject {
+  const StorefrontPriceOfferEventObject({
+    required this.id,
+    required this.storeId,
+    required this.productId,
+    required this.variantId,
+    required this.quantity,
+    required this.status,
+    required this.turn,
+    required this.listUnitPrice,
+    required this.lastUnitPrice,
+    required this.agreedUnitPrice,
+    required this.replyBy,
+    required this.holdUntil,
+    required this.updatedAt,
+  });
+
+  final String id;
+  final String storeId;
+  final String productId;
+  final String? variantId;
+  final int quantity;
+
+  /// As [StorefrontPriceOffer.status] (open).
+  final String status;
+
+  /// Who answers next: `SHOPPER`, `STORE`, or null.
+  final String? turn;
+  final MoneyWire listUnitPrice;
+
+  /// The last price for one that either side named.
+  final MoneyWire lastUnitPrice;
+  final MoneyWire? agreedUnitPrice;
+  final String? replyBy;
+  final String? holdUntil;
+  final String updatedAt;
+
+  factory StorefrontPriceOfferEventObject.fromJson(Map<String, dynamic> json) =>
+      StorefrontPriceOfferEventObject(
+        id: json['id'] as String,
+        storeId: json['storeId'] as String,
+        productId: json['productId'] as String,
+        variantId: json['variantId'] as String?,
+        quantity: _int(json['quantity']),
+        status: json['status'] as String,
+        turn: json['turn'] as String?,
+        listUnitPrice:
+            MoneyWire.fromJson(json['listUnitPrice'] as Map<String, dynamic>),
+        lastUnitPrice:
+            MoneyWire.fromJson(json['lastUnitPrice'] as Map<String, dynamic>),
+        agreedUnitPrice: castData(json['agreedUnitPrice'], MoneyWire.fromJson),
+        replyBy: json['replyBy'] as String?,
+        holdUntil: json['holdUntil'] as String?,
+        updatedAt: json['updatedAt'] as String,
+      );
+}
+
 /// The v2 envelope, keyed by `type`: switch over the sealed subclasses.
 sealed class StorefrontWebhookEvent {
   const StorefrontWebhookEvent({
@@ -196,6 +259,9 @@ sealed class StorefrontWebhookEvent {
       case 'store.updated':
         return StorefrontStoreUpdatedEvent._(
             envelope, StorefrontStoreEventObject.fromJson(object));
+      case 'price_offer.updated':
+        return StorefrontPriceOfferUpdatedEvent._(
+            envelope, StorefrontPriceOfferEventObject.fromJson(object));
       default:
         throw FormatException('Not a Storefront webhook event: $type');
     }
@@ -289,6 +355,22 @@ final class StorefrontStoreUpdatedEvent extends StorefrontWebhookEvent {
 
   @override
   String get type => 'store.updated';
+}
+
+final class StorefrontPriceOfferUpdatedEvent extends StorefrontWebhookEvent {
+  StorefrontPriceOfferUpdatedEvent._(_Envelope e, this.object)
+      : super(
+            id: e.id,
+            apiVersion: e.apiVersion,
+            createdAt: e.createdAt,
+            livemode: e.livemode,
+            accountId: e.accountId,
+            sequence: e.sequence);
+
+  final StorefrontPriceOfferEventObject object;
+
+  @override
+  String get type => 'price_offer.updated';
 }
 
 /// Decode a verified raw body into the typed event. Throws [FormatException]
