@@ -4,6 +4,8 @@ Official Waysdrop SDK for Dart 3.5+ and Flutter.
 
 Partner API (`/api/*`), webhook helpers, and **OAuth** (Sign in with Waysdrop) in `package:waysdrop/oauth.dart`.
 
+Running a courier company? Your server uses the [Courier API](#courier-api-run-a-courier-company) in `package:waysdrop/courier.dart`.
+
 ```bash
 dart pub add waysdrop
 ```
@@ -392,6 +394,249 @@ try {
 Model classes in `package:waysdrop/waysdrop.dart`: `AccountSummary`, `PricingResponse`, `DeliveryDetail`, `WebhookEnvelope`, etc.
 
 ---
+
+## Courier API (run a courier company)
+
+For companies whose riders deliver on Waysdrop: get job requests, accept them, choose the rider, finish each stop. It has its own import, its own client and its own key. Nothing here uses the Partner API client.
+
+It is for your **server**. It is plain Dart: no Flutter needed.
+
+> **Never put a courier key in a Flutter app, a desktop app or a web page.** Anyone can copy it out of them and run your company's jobs. `CourierClient` throws on Android, iOS and the web. A rider app of your own must call your server, and your server calls Waysdrop.
+
+```dart
+import 'dart:io';
+
+import 'package:waysdrop/courier.dart';
+
+Future<void> main() async {
+  final courier = CourierClient(
+      apiKey: Platform.environment['WAYSDROP_COURIER_KEY']);
+  final account = await courier.getCourierAccount();
+  print('${account.company.name}, ${account.key.mode} key');
+  courier.close();
+}
+```
+
+The company's owner makes the key on the courier website, under **API**. **The key decides everything:** `wsc_test_…` works with practice jobs, `wsc_live_…` with real ones. Going live means changing the key, nothing else.
+
+| Setting      | Default                    | Meaning                                                                      |
+| ------------ | -------------------------- | ---------------------------------------------------------------------------- |
+| `apiKey`     | required                   | Your courier key                                                             |
+| `timeout`    | 30 seconds                 | How long one try may take                                                    |
+| `maxRetries` | `2`                        | How often a call is sent again, when that is [safe](#retries-and-idempotency) |
+| `baseUrl`    | `https://api.waysdrop.com` | Another address, for example your own test server                            |
+| `httpClient` | a new `http.Client`        | Your own, for example for a proxy                                            |
+
+### One rule for every method
+
+A method has the name of the API's operation, and takes: **the ids in the path, then the body or the filters, then options.** So when a guide or an error says "use `getPickupCode`", that is the method. It returns the answer's `data`. Your editor shows what each method and field means.
+
+| Work     | Methods                                                                                                                |
+| -------- | ---------------------------------------------------------------------------------------------------------------------- |
+| Your key | `getCourierAccount`                                                                                                    |
+| Jobs     | `listJobRequests`, `acceptJob`, `declineJob`, `assignJob`, `listJobs`, `getJob`                                        |
+| Stops    | `startStop`, `arriveAtStop`, `getPickupCode`, `uploadProof`, `completeStop`, `failStop`                                |
+| Riders   | `listRiders`, `inviteRider`, `getRider`, `updateRider`, `removeRider`, `sendRiderLocations`                            |
+| Vehicles | `listVehicleTypes`, `uploadVehiclePhoto`, `addVehicle`, `listVehicles`, `getVehicle`, `updateVehicle`, `removeVehicle` |
+| Practice | `createPracticeJob`, `playPracticeEvent`, `listPracticeEvents`                                                         |
+
+Options, on every call: `timeout`, `cancel` (a `CourierCancelToken`) and `correlationId` (your own id for the call). Writes also take `idempotencyKey`.
+
+`UpdateVehicleRequest(clearRiderId: true)` takes a vehicle back from its rider. Leaving `riderId` out changes nothing.
+
+### Run a practice job
+
+With a test key you can do the whole flow alone. Nobody is rung and no money moves.
+
+```dart
+final made = await courier.createPracticeJob(
+    const CreatePracticeJobRequest(scenario: PracticeScenario.simple));
+
+// The request, with the riders who can take it.
+final request = await courier.getJob(made.jobId);
+if (request is! JobRequest) throw StateError('Already accepted');
+final riderId = request.offers.first.riderId;
+
+await courier.acceptJob(made.jobId, AcceptJobRequest(riderId: riderId));
+
+// Now it is a job, with addresses, and `nextStopId` to work on.
+final job = await courier.getJob(made.jobId);
+if (job case Job(:final nextStopId?, :final practice?)) {
+  await courier.arriveAtStop(
+    nextStopId,
+    ArriveAtStopRequest(
+      riderId: riderId,
+      location: RiderLocation(
+        lat: practice.standHere.lat,
+        lon: practice.standHere.lon,
+        capturedAt: DateTime.now().toUtc(),
+      ),
+    ),
+  );
+}
+```
+
+[`example/courier/practice_job.dart`](example/courier/practice_job.dart) goes on to the end: the pickup code, every drop-off, and the events your system would get.
+
+```bash
+WAYSDROP_COURIER_KEY=wsc_test_... dart run example/courier/practice_job.dart three_drops
+```
+
+### Lists
+
+A list can be read in two ways:
+
+```dart
+// Every item, as a Stream. The next page is fetched when you get there.
+await for (final job in courier.listJobs(state: JobStateFilter.past)) {
+  print('${job.id} ${job.status}');
+}
+
+// One page.
+final result = await courier.listJobs(limit: 50).page();
+final next = result.nextCursor; // null on the last page
+```
+
+Nothing is sent until you listen or ask for a page, and no more pages are asked for once you stop (`break`, `first`, `take`).
+
+### Photos
+
+Say what you have: `CourierFile.bytes`, `CourierFile.stream` or `CourierFile.path`. JPG, PNG, WebP or AVIF, up to 9 MB.
+
+```dart
+final proof = await courier.uploadProof(UploadProofRequest(
+  riderId: riderId,
+  stopId: stopId,
+  kind: ProofKind.photo,
+  file: const CourierFile.path('handover.jpg'),
+));
+await courier.completeStop(
+  stopId,
+  CompleteStopRequest(
+      riderId: riderId, location: location, code: code, proofIds: [proof.id]),
+);
+```
+
+A plain `String` is not taken, on purpose: never build a path from text a user sent you, or they could read any file on your server.
+
+### Retries and idempotency
+
+Every write is sent with an `Idempotency-Key`, so Waysdrop never does it twice. The client makes one for each call and uses the same one when it tries again.
+
+| What happened                                                           | Sent again?                                                                      |
+| ----------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| No connection, or no answer in time                                     | Yes                                                                              |
+| `429`, or `SERVICE_BUSY`                                                | Yes                                                                              |
+| `INTERNAL_ERROR`, or a `500`, `502`, `503` or `504` from a proxy        | Yes                                                                              |
+| `IDEMPOTENCY_REQUEST_IN_PROGRESS`: the first try is still being handled | Yes                                                                              |
+| Anything else                                                           | No. That includes `CODE_UNAVAILABLE`: the receiver has a new code, so ask for it |
+
+The wait is `Retry-After` (or half a second), doubled each time, at most a minute, plus a random part of a second. If `Retry-After` is over a minute, you get the error at once.
+
+To be able to repeat an action after your program restarts, save your own key with the action first. It must be new for each new action: the id of the row you saved is a good one.
+
+```dart
+await courier.acceptJob(jobId, AcceptJobRequest(riderId: riderId),
+    idempotencyKey: actionId);
+```
+
+A failed write has the key it used in `idempotencyKey` of the error. When a call still fails after its retries, send the same call with that key later.
+
+`sendRiderLocations` has no key: sending a position twice does no harm. Send `capturedAt`, so a late one is not taken for a new one.
+
+### When a call fails
+
+A failed call throws a `CourierError`. Switch on `code`, never on `message`:
+
+```dart
+try {
+  await courier.completeStop(
+      stopId,
+      CompleteStopRequest(
+          riderId: riderId, location: location, code: code));
+} on CourierError catch (e) {
+  if (e.code == CourierErrorCode.codeInvalid) {
+    print('Wrong code. Tries left: ${e.details.attemptsLeft}');
+  } else {
+    print('${e.code}: ${e.nextStep} (${e.correlationId})');
+  }
+}
+```
+
+| Field               | Meaning                                                                             |
+| ------------------- | ----------------------------------------------------------------------------------- |
+| `code`              | The stable name. `courierErrorCodes` lists them all, with what each means           |
+| `message`           | What went wrong, for people                                                         |
+| `nextStep`          | What to do now                                                                      |
+| `statusCode`        | The HTTP status. Null when there was no answer                                      |
+| `details`           | More for your code, such as `errors` (each wrong field), `attemptsLeft` or `reason` |
+| `correlationId`     | The id of this call. Log it, and send it to support                                 |
+| `retryAfterSeconds` | How long to wait, when Waysdrop said so                                             |
+| `idempotencyKey`    | The key of this write, to send the same action again                                |
+| `operation`         | The method you called                                                               |
+
+Some codes come from the SDK itself: `CONNECTION_FAILED`, `REQUEST_TIMED_OUT`, `UNEXPECTED_RESPONSE` (something else answered, such as a proxy) and `UPLOAD_TOO_LARGE` for a file it did not send. A mistake in the call, such as an empty id, is an `ArgumentError`, and nothing is sent. A call you stop with a `CourierCancelToken` throws `CourierCancelled`. A missing file is Dart's own `FileSystemException`. An error never contains your key.
+
+**New values can appear.** A newer API can send a state, code or event this version does not know. States are the API's own text (`job.status == JobStatus.assigned`), so a `switch` on one needs a `default`. New kinds of job or event come as `UnknownJobOrRequest` and `UnknownCourierEvent`.
+
+### Webhooks
+
+This needs no API key, only the secret of your webhook address.
+
+```dart
+import 'dart:io';
+
+import 'package:waysdrop/courier.dart';
+
+Future<void> main() async {
+  final secrets = [
+    Platform.environment['WAYSDROP_WEBHOOK_SECRET'],
+    // Only while you replace the secret.
+    Platform.environment['WAYSDROP_WEBHOOK_SECRET_PREVIOUS'],
+  ];
+  // Put your HTTPS proxy in front of this.
+  final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 8080);
+  await for (final request in server) {
+    await handle(request, secrets);
+  }
+}
+
+Future<void> handle(HttpRequest request, List<String?> secrets) async {
+  // The raw bytes, not parsed JSON. No event is near 1 MB.
+  final rawBody = <int>[];
+  await for (final chunk in request) {
+    rawBody.addAll(chunk);
+    if (rawBody.length > 1024 * 1024) break;
+  }
+  try {
+    final event = constructCourierEvent(
+        rawBody, request.headers.value(webhookV2SignatureHeader), secrets);
+    // Save it in your own queue or database: the same event can come twice.
+    await saveOnce(event.id, event.json);
+    // Answer within 10 seconds, then do the work.
+    request.response.statusCode = HttpStatus.ok;
+  } on WebhookSignatureError {
+    request.response.statusCode = HttpStatus.badRequest;
+  }
+  await request.response.close();
+}
+
+Future<void> saveOnce(String eventId, Map<String, dynamic> body) async {}
+```
+
+There are ten typed events (`courierEventTypes`), `ping` included. Each has its own class, and `data` has that event's fields. Events carry ids and states, never customer details: read the job with `getJob` and work with that. A message more than 5 minutes old is refused.
+
+```dart
+switch (event) {
+  case JobRequestedEvent(:final data):
+    print('New request ${data.id}');
+  case JobCompletedEvent(:final data):
+    print('Job ${data.id} is done');
+  default: // `ping`, or a type you don't use: nothing to do
+}
+```
+
+The test button on the courier website sends `ping`, a `PingEvent`. It is not about a job, and from a live address its `livemode` is `true`: answer 2xx and do nothing else. A type this version does not know still comes through, as an `UnknownCourierEvent`.
 
 ## OAuth (Sign in with Waysdrop)
 

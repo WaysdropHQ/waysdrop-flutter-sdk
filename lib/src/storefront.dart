@@ -6,6 +6,7 @@
 
 import 'client.dart' show StorefrontTransport;
 import 'json.dart';
+import 'safety.dart';
 import 'storefront_types.dart';
 
 /// `client.storefront`: the six groups.
@@ -37,10 +38,8 @@ class StorefrontApi {
   final StorefrontPriceOffers priceOffers;
 }
 
-String _seg(String value) => Uri.encodeComponent(value);
-
 String _storePath(String storeId, [String rest = '']) =>
-    '/api/stores/${_seg(storeId)}$rest';
+    '/api/stores/${pathSegment(storeId)}$rest';
 
 Map<String, dynamic> _query(Map<String, Object?> input) => {
       for (final e in input.entries)
@@ -114,7 +113,8 @@ class StorefrontCatalogue {
   Future<StorefrontProduct> getProduct(String storeId, String idOrSlug,
           {String? currency}) async =>
       castData(
-        await _send('GET', _storePath(storeId, '/products/${_seg(idOrSlug)}'),
+        await _send(
+            'GET', _storePath(storeId, '/products/${pathSegment(idOrSlug)}'),
             query: _query({'currency': currency})),
         StorefrontProduct.fromJson,
       )!;
@@ -157,7 +157,7 @@ class StorefrontStock {
   final StorefrontTransport _send;
 
   String _path(String storeId, String branchId) =>
-      _storePath(storeId, '/branches/${_seg(branchId)}/stock');
+      _storePath(storeId, '/branches/${pathSegment(branchId)}/stock');
 
   /// `GET .../branches/{branchId}/stock`. Pass the store's own id as
   /// [branchId] for the main store.
@@ -276,7 +276,8 @@ class StorefrontOrders {
   Future<StorefrontOrder> get(String storeId, String orderId,
           {String? shopperToken}) async =>
       castData(
-        await _send('GET', _storePath(storeId, '/orders/${_seg(orderId)}'),
+        await _send(
+            'GET', _storePath(storeId, '/orders/${pathSegment(orderId)}'),
             shopperToken: shopperToken),
         StorefrontOrder.fromJson,
       )!;
@@ -291,7 +292,7 @@ class StorefrontReturns {
   final StorefrontTransport _send;
 
   String _path(String storeId, String orderId, [String rest = '']) =>
-      _storePath(storeId, '/orders/${_seg(orderId)}/return$rest');
+      _storePath(storeId, '/orders/${pathSegment(orderId)}/return$rest');
 
   /// `GET .../orders/{orderId}/return`.
   Future<StorefrontReturn> get(String storeId, String orderId,
@@ -382,7 +383,7 @@ class StorefrontPriceOffers {
     StorefrontMakePriceOfferRequest body, {
     required String shopperToken,
     required String idempotencyKey,
-  }) =>
+  }) async =>
       _write(_path(storeId), body.toJson(), shopperToken, idempotencyKey);
 
   /// `GET .../price-offers`: the shopper's price offers at this store, newest
@@ -405,7 +406,7 @@ class StorefrontPriceOffers {
   Future<StorefrontPriceOffer> get(String storeId, String offerId,
           {required String shopperToken}) async =>
       castData(
-        await _send('GET', _path(storeId, '/${_seg(offerId)}'),
+        await _send('GET', _path(storeId, '/${pathSegment(offerId)}'),
             shopperToken: shopperToken, shopperRequired: true),
         StorefrontPriceOffer.fromJson,
       )!;
@@ -416,9 +417,9 @@ class StorefrontPriceOffers {
     String offerId, {
     required String shopperToken,
     required String idempotencyKey,
-  }) =>
-      _write(_path(storeId, '/${_seg(offerId)}/accept'), null, shopperToken,
-          idempotencyKey);
+  }) async =>
+      _write(_path(storeId, '/${pathSegment(offerId)}/accept'), null,
+          shopperToken, idempotencyKey);
 
   /// Answer the store with another price for one, within `counterRange`.
   Future<StorefrontPriceOffer> counter(
@@ -427,8 +428,8 @@ class StorefrontPriceOffers {
     required String unitPriceMinor,
     required String shopperToken,
     required String idempotencyKey,
-  }) =>
-      _write(_path(storeId, '/${_seg(offerId)}/counter'),
+  }) async =>
+      _write(_path(storeId, '/${pathSegment(offerId)}/counter'),
           {'unitPriceMinor': unitPriceMinor}, shopperToken, idempotencyKey);
 
   /// End the offer. A [note] (at most 200 characters) needs a [reason].
@@ -439,9 +440,9 @@ class StorefrontPriceOffers {
     String? note,
     required String shopperToken,
     required String idempotencyKey,
-  }) =>
+  }) async =>
       _write(
-          _path(storeId, '/${_seg(offerId)}/decline'),
+          _path(storeId, '/${pathSegment(offerId)}/decline'),
           _query({'reason': reason?.wire, 'note': note}),
           shopperToken,
           idempotencyKey);
@@ -452,7 +453,7 @@ class StorefrontPriceOffers {
     String offerId, {
     required String shopperToken,
     required String idempotencyKey,
-  }) =>
-      _write(_path(storeId, '/${_seg(offerId)}/withdraw'), null, shopperToken,
-          idempotencyKey);
+  }) async =>
+      _write(_path(storeId, '/${pathSegment(offerId)}/withdraw'), null,
+          shopperToken, idempotencyKey);
 }

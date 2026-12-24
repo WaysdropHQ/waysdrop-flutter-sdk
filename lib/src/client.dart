@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
@@ -5,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'errors.dart';
 import 'json.dart';
 import 'multi_stop.dart';
+import 'safety.dart';
 import 'storefront.dart';
 import 'types.dart';
 
@@ -36,8 +38,7 @@ class WaysdropClient {
     this.correlationId,
     http.Client? httpClient,
   })  : _apiKey = apiKey,
-        _baseUrl =
-            (baseUrl ?? inferBaseUrl(apiKey)).replaceAll(RegExp(r'/$'), ''),
+        _baseUrl = checkedBaseUrl(baseUrl ?? inferBaseUrl(apiKey), 'baseUrl'),
         _http = httpClient ?? http.Client() {
     validateApiKey(apiKey);
   }
@@ -129,7 +130,7 @@ class WaysdropClient {
   Future<CancelDeliveryResponse> cancelDeliveryRequest(
           String deliveryId) async =>
       castData(
-        await _post('/api/request/$deliveryId/cancel', {}),
+        await _post('/api/request/${pathSegment(deliveryId)}/cancel', {}),
         CancelDeliveryResponse.fromJson,
       )!;
 
@@ -144,7 +145,7 @@ class WaysdropClient {
       )!;
 
   Future<void> deletePackage(String packageId) async {
-    await _request('DELETE', '/api/package/$packageId');
+    await _request('DELETE', '/api/package/${pathSegment(packageId)}');
   }
 
   Future<List<DeliveryPackage>> listPackages({String? currency}) async =>
@@ -189,7 +190,7 @@ class WaysdropClient {
   Future<DeliveryDetail> getDelivery(String deliveryId,
           {String? currency}) async =>
       castData(
-        await _get('/api/deliveries/${Uri.encodeComponent(deliveryId)}',
+        await _get('/api/deliveries/${pathSegment(deliveryId)}',
             query: _currencyQuery(currency)),
         DeliveryDetail.fromJson,
       )!;
@@ -237,7 +238,7 @@ class WaysdropClient {
 
   Future<Map<String, dynamic>> getPaymentByExternalReference(
       String externalReference) async {
-    final encoded = Uri.encodeComponent(externalReference);
+    final encoded = pathSegment(externalReference);
     final data = await _get('/api/payments/by-external-reference/$encoded');
     return Map<String, dynamic>.from(data as Map);
   }
@@ -282,6 +283,12 @@ class WaysdropClient {
       throw ArgumentError.value('', 'shopperToken',
           'shopperToken is required: sign the shopper in first');
     }
+    // `dart:io` would repeat a token it can't send in the text of its error.
+    if (shopperToken != null && !visibleAscii.hasMatch(shopperToken)) {
+      throw ArgumentError(
+          'shopperToken has a space, line break or other character that '
+          'can\'t be in it. It was not sent.');
+    }
     return _request(
       method,
       path,
@@ -319,29 +326,53 @@ class WaysdropClient {
       if (body != null) 'Content-Type': 'application/json',
     };
 
+    final abort = Completer<void>();
+    final request =
+        http.AbortableRequest(method, uri, abortTrigger: abort.future)
+          // Followed, a redirect would carry the key to another address.
+          ..followRedirects = false
+          ..headers.addAll(headers)
+          ..body = body != null ? jsonEncode(body) : '';
+
+    // The limit covers the whole answer, its body too.
     final response = await _http
-        .send(
-          http.Request(method, uri)
-            ..headers.addAll(headers)
-            ..body = body != null ? jsonEncode(body) : '',
-        )
-        .timeout(timeout);
+        .send(request)
+        .then(http.Response.fromStream)
+        .timeout(timeout, onTimeout: () {
+      abort.complete();
+      throw TimeoutException('No answer from Waysdrop', timeout);
+    });
 
-    final responseBody = await response.stream.bytesToString();
+    final status = response.statusCode;
+    Never fail(Map<String, dynamic> body) => throw waysdropExceptionFrom(
+          body,
+          statusCode: status,
+          reasonPhrase: response.reasonPhrase,
+          retryAfter: _header(response.headers, 'retry-after'),
+        );
+    // The text of an answer that is not ours is never repeated.
+    Never notOurs() =>
+        fail({'message': 'The answer (status $status) is not from Waysdrop.'});
 
-    if (response.statusCode == 204) return null;
+    if (status >= 300 && status < 400) {
+      fail({
+        'message': 'The answer is a redirect (status $status). It is not '
+            'followed, because your key would go along.'
+      });
+    }
+    if (status == 204) return null;
 
-    final parsed =
-        responseBody.isEmpty ? <String, dynamic>{} : jsonDecode(responseBody);
+    Object? parsed;
+    try {
+      final text = utf8.decode(response.bodyBytes);
+      parsed = text.isEmpty ? <String, dynamic>{} : jsonDecode(text);
+    } on FormatException {
+      notOurs();
+    }
 
-    if (response.statusCode >= 400) {
-      final map = parsed is Map<String, dynamic> ? parsed : <String, dynamic>{};
-      throw waysdropExceptionFrom(
-        map,
-        statusCode: response.statusCode,
-        reasonPhrase: response.reasonPhrase,
-        retryAfter: _header(response.headers, 'retry-after'),
-      );
+    if (status >= 400) {
+      // An error is always an object: `null` or a text is somebody else's.
+      fail(parsed is Map<String, dynamic> ? parsed : notOurs());
     }
 
     if (parsed is Map<String, dynamic> &&

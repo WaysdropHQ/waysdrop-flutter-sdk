@@ -1,0 +1,11 @@
+.dart_tool/
+.packages
+build/
+pubspec.lock
+.DS_Store
+.env
+.env.*
+
+# Only for tool/generate_courier.dart and the tests. .pubignore replaces
+# .gitignore for publishing, so the lines above are repeated here.
+contract/
