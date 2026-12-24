@@ -373,20 +373,20 @@ void main() {
 
   test('resendCollectionLink reports why no link was sent', () async {
     Future<WaysdropException> resend(String code,
-            [Map<String, Object?> details = const {}]) =>
+            {Map<String, Object?> details = const {},
+            Map<String, String> headers = const {}}) =>
         failure(
             Answer.error(collectionLinkErrorStatus[code]!, code,
-                details: details),
+                details: details, headers: headers),
             () => client.resendCollectionLink('delivery-1'));
 
-    final limit = await resend('COLLECTION_LINK_LIMIT', {'retryAfterSec': 42});
+    final limit =
+        await resend('COLLECTION_LINK_LIMIT', headers: {'Retry-After': '42'});
     expect(limit.statusCode, 429);
-    expect(limit.details!['retryAfterSec'], 42);
-    // This answer has no `Retry-After` header.
-    expect(limit.retryAfterSeconds, isNull);
+    expect(limit.retryAfterSeconds, 42);
 
-    final done =
-        await resend('COLLECTION_LINK_NOT_NEEDED', {'reason': 'NO_CONTACT'});
+    final done = await resend('COLLECTION_LINK_NOT_NEEDED',
+        details: {'reason': 'NO_CONTACT'});
     expect(done.statusCode, 409);
     expect(done.reason, 'NO_CONTACT');
     // Sent once each: nothing is retried.

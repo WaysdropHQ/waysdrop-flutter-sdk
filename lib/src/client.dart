@@ -140,7 +140,7 @@ class WaysdropClient {
   ///
   /// 1 a minute and 5 a day per pickup. It throws a [WaysdropException] with a
   /// code from [collectionLinkErrorStatus]. On `COLLECTION_LINK_LIMIT`,
-  /// `details['retryAfterSec']` says how long to wait.
+  /// [WaysdropException.retryAfterSeconds] says how long to wait.
   Future<ResendCollectionLinkResponse> resendCollectionLink(
           String deliveryId) async =>
       castData(

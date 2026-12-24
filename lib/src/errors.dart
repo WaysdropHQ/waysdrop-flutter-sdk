@@ -51,7 +51,7 @@ const collectionLinkErrorStatus = <String, int>{
   // Nothing to send. `details['reason']`: `FINISHED`, `NO_LINK_USED` or
   // `NO_CONTACT`.
   'COLLECTION_LINK_NOT_NEEDED': 409,
-  // 1 a minute and 5 a day per pickup. `details['retryAfterSec']` says how
+  // 1 a minute and 5 a day per pickup. `retryAfterSeconds` says how
   // long to wait.
   'COLLECTION_LINK_LIMIT': 429,
 };
