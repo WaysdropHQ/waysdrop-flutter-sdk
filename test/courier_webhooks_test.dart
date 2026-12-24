@@ -40,6 +40,7 @@ String summary(CourierEvent event) => switch (event) {
       JobCompletedEvent(:final data) => '${data.id} ${data.status}',
       RiderUpdatedEvent(:final data) => '${data.status}',
       VehicleUpdatedEvent(:final data) => '${data.id} ${data.approval}',
+      PingEvent(:final data) => '${data.id} ${data.message}',
       UnknownCourierEvent() => 'unknown',
     };
 
@@ -59,14 +60,16 @@ void main() {
           );
       final expected = c['expected'] as String;
       if (expected == 'OK') {
-        expect(run(), isA<UnknownCourierEvent>(), reason: '${c['name']}');
+        // The signed body is a bare `ping`, not a whole event: once the
+        // signature passes, reading it as a PingEvent fails.
+        expect(run, throwsFormatException, reason: '${c['name']}');
       } else {
         expect(run, failsBecause(expected), reason: '${c['name']}');
       }
     }
   });
 
-  group('the nine fixtures', () {
+  group('the ten fixtures', () {
     for (final type in courierEventTypes) {
       test(type, () {
         final text = File('$fixtures/$type.json').readAsStringSync();
@@ -88,25 +91,25 @@ void main() {
     }
   });
 
-  test('ping passes as a type this version does not know', () {
-    final signing = (vectors['signing'] as List<dynamic>)
-        .cast<Map<String, dynamic>>()
-        .firstWhere((s) => s['name'] == 'ping-fixture-body');
-    final ping = constructCourierEvent(
-        signing['rawBody'] as String, signing['header'] as String, secret,
-        now: () => signing['timestamp'] as int);
-    expect(ping, isA<UnknownCourierEvent>());
+  test("the contract's ping is a PingEvent", () {
+    final ping = event(File('$fixtures/ping.json').readAsStringSync());
+    expect(ping, isA<PingEvent>());
     expect(ping.type, 'ping');
     expect(ping.livemode, isTrue);
+    expect((ping as PingEvent).data.message, isNotEmpty);
+  });
+
+  test('a type this version does not know still comes through', () {
     // Even a body with almost nothing in it.
-    final bare = event('{"type":"job.teleported"}');
+    final bare = event('{"type":"job.something_new"}');
     expect(bare, isA<UnknownCourierEvent>());
+    expect(bare.type, 'job.something_new');
     expect(bare.objectId, '');
     expect(bare.sequence, isNull);
   });
 
   test('one changed byte, two secrets and the edge of the five minutes', () {
-    final body = utf8.encode('{"id":"evt_1","type":"ping"}');
+    final body = utf8.encode('{"id":"evt_1","type":"job.something_new"}');
     final header = sign(body);
     final changed = [...body]..[10] ^= 1;
     expect(() => constructCourierEvent(changed, header, secret, now: () => now),

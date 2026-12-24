@@ -78,9 +78,9 @@ abstract final class CourierErrorCode {
   /// Wait `details.retryAfterSeconds` seconds, then ask the receiver for their newest code.
   static const codeLocked = 'CODE_LOCKED';
 
-  /// 503. The receiver had no working code, so a new one was just sent.
+  /// 409. The receiver had no working code, so a new one was just sent.
   ///
-  /// Ask the receiver for the new code and send it.
+  /// Ask the receiver for the new code and send it. Don't send the same code again.
   static const codeUnavailable = 'CODE_UNAVAILABLE';
 
   /// 409. This pickup is finished by the sender confirming the rider's code, not by this call.
@@ -224,9 +224,9 @@ abstract final class CourierErrorCode {
   /// Call from your server, and replace this key.
   static const secretKeyInBrowser = 'SECRET_KEY_IN_BROWSER';
 
-  /// 503. We cannot check limits right now, so we do not take changes. Reads still work.
+  /// 503. We cannot take this change right now. Reads still work.
   ///
-  /// Wait `Retry-After` seconds, then send the same request with the same `Idempotency-Key`. Nothing was done.
+  /// Wait `Retry-After` seconds, then send the same request again (with the same `Idempotency-Key`, on the calls that take one). Nothing was done.
   static const serviceBusy = 'SERVICE_BUSY';
 
   /// 400. A value cannot be used here, for example an old `location.capturedAt`, or a `code` at a pickup.
@@ -398,9 +398,10 @@ const courierErrorCodes =
         'Wait `details.retryAfterSeconds` seconds, then ask the receiver for their newest code.',
   ),
   'CODE_UNAVAILABLE': (
-    status: 503,
+    status: 409,
     meaning: 'The receiver had no working code, so a new one was just sent.',
-    nextStep: 'Ask the receiver for the new code and send it.',
+    nextStep:
+        'Ask the receiver for the new code and send it. Don\'t send the same code again.',
   ),
   'COLLECTION_CONFIRM_REQUIRED': (
     status: 409,
@@ -558,10 +559,9 @@ const courierErrorCodes =
   ),
   'SERVICE_BUSY': (
     status: 503,
-    meaning:
-        'We cannot check limits right now, so we do not take changes. Reads still work.',
+    meaning: 'We cannot take this change right now. Reads still work.',
     nextStep:
-        'Wait `Retry-After` seconds, then send the same request with the same `Idempotency-Key`. Nothing was done.',
+        'Wait `Retry-After` seconds, then send the same request again (with the same `Idempotency-Key`, on the calls that take one). Nothing was done.',
   ),
   'STOPS_INVALID_INPUT': (
     status: 400,
@@ -3142,7 +3142,7 @@ extension type const PracticeEvent._(String value) implements String {
   /// The customer pays, in a `price_offer` job you accepted. The job is then yours, unless that rider has another running job by now
   static const customerPays = PracticeEvent._('customer_pays');
 
-  /// The customer does not pay in time. The request opens again (`job.changed` with `PAYMENT_MISSED`), but the rider who accepted can't accept it again, as in a real job. The second time the job is cancelled (`job.request_closed`)
+  /// The customer does not pay in time. The request opens again (`job.changed` with `PAYMENT_MISSED`), but the rider who accepted can't accept it again, as in a real job. The second time the job is cancelled (`job.request_closed`). When none of your other riders can take it, `job.request_closed` comes when the request ends: wait, or play `request_expires` or `another_courier_accepts`
   static const customerMissesPayment =
       PracticeEvent._('customer_misses_payment');
 
@@ -3202,8 +3202,8 @@ final class PracticeEventList {
       };
 }
 
-/// The event types Waysdrop sends a courier company about jobs, riders and
-/// vehicles. The website's test button also sends `ping`.
+/// The ten event types Waysdrop sends a courier company: jobs, riders, vehicles
+/// and `ping`, which the website's test button sends.
 const courierEventTypes = <String>[
   'job.requested',
   'job.request_closed',
@@ -3214,12 +3214,13 @@ const courierEventTypes = <String>[
   'job.completed',
   'rider.updated',
   'vehicle.updated',
+  'ping',
 ];
 
 /// An event Waysdrop sent you. Make one with `constructCourierEvent`, then
-/// switch on it: each class has its own typed `data`. New types can appear, and
-/// `ping` (the website's test button) is one you meet at once, so keep a default
-/// branch: do nothing there and answer 2xx.
+/// switch on it: each class has its own typed `data`. New types can appear, so
+/// keep a default branch: do nothing there and answer 2xx. Do the same for a
+/// `ping` (the website's test button).
 ///
 /// The same event can come twice: remember [id] and skip one you have handled.
 /// Events can come out of order: skip one whose [sequence] is lower than the
@@ -3241,6 +3242,7 @@ sealed class CourierEvent {
         'job.completed' => JobCompletedEvent._(json),
         'rider.updated' => RiderUpdatedEvent._(json),
         'vehicle.updated' => VehicleUpdatedEvent._(json),
+        'ping' => PingEvent._(json),
         _ => UnknownCourierEvent._(json),
       };
 
@@ -3448,7 +3450,7 @@ final class JobUnassignedEvent extends CourierEvent {
 
 /// `job.changed`: The state, stops or pay of your job changed, or a request got more time or opened again.
 ///
-/// Sent when: the job or one of its stops moves to another state, stops are added or removed, the pay changes, the deadline of a request moves, or an accepted request is not paid in time and opens again, or staff decide about the pay of a failed pickup. Not for a change that has its own event (assigned, cancelled, completed). One collection sends several events, with STATUS and with STOPS, in no promised order: read the job after each. With PAYMENT_MISSED and expiresAt null, none of your riders can take the job now.
+/// Sent when: the job or one of its stops moves to another state, stops are added or removed, the pay changes, the deadline of a request moves, or an accepted request is not paid in time and opens again, or staff decide about the pay of a failed pickup. Not for a change that has its own event (assigned, cancelled, completed). A collection sends several events, first with STOPS and then with STATUS: read the job after each. With PAYMENT_MISSED and expiresAt null, none of your riders can take the job now; job.request_closed follows when the request ends.
 final class JobChangedEvent extends CourierEvent {
   JobChangedEvent._(super.json)
       : id = read(json, 'id', asString),
@@ -3646,8 +3648,48 @@ final class VehicleUpdatedEvent extends CourierEvent {
   final VehicleUpdatedData data;
 }
 
-/// A type this version does not know: one of a newer API, or `ping` from the
-/// website's test button. Do nothing with it and answer 2xx.
+/// `ping`: A test event.
+///
+/// Sent when: the owner sends a test event to an address on the courier website. `livemode` follows the address: true for a live one, false for a test one. No job changed. Answer with any 2xx.
+final class PingEvent extends CourierEvent {
+  PingEvent._(super.json)
+      : id = read(json, 'id', asString),
+        apiVersion = read(json, 'apiVersion', asString),
+        createdAt = read(json, 'createdAt', asTime),
+        livemode = read(json, 'livemode', asBool),
+        accountId = read(read(json, 'account', asMap), 'id', asString),
+        sequence = read(json, 'sequence', asInt),
+        data = read(
+            read(json, 'data', asMap), 'object', objectOf(PingData.fromJson)),
+        super._();
+
+  @override
+  final String id;
+
+  @override
+  String get type => 'ping';
+
+  @override
+  final String apiVersion;
+
+  @override
+  final DateTime createdAt;
+
+  @override
+  final bool livemode;
+
+  @override
+  final String accountId;
+
+  @override
+  final int sequence;
+
+  /// The job, rider or vehicle after the change (`data.object`).
+  final PingData data;
+}
+
+/// A type this version does not know, such as one of a newer API. Do nothing
+/// with it and answer 2xx.
 final class UnknownCourierEvent extends CourierEvent {
   UnknownCourierEvent._(super.json) : super._();
 
@@ -3990,7 +4032,7 @@ final class JobChangedData {
   /// The rider who has the job. Null for a request, or while the job rests at a sorting centre, between two riders.
   final String? riderId;
 
-  /// What changed. For PAY, read the job. PAYMENT_MISSED: you accepted, the customer did not pay in time, and the request is open again. The rider who accepted can't accept it again; another rider of yours can, while the job lists them in offers. STATUS and STOPS of one collection can come as two events. TRIP_PAY_REVIEW: staff decided about the pay of a failed pickup; read the job. This one can come after the job is over.
+  /// What changed. For PAY, read the job. PAYMENT_MISSED: you accepted, the customer did not pay in time, and the request is open again. The rider who accepted can't accept it again; another rider of yours can, while the job lists them in offers. A collection sends separate STOPS and STATUS events. TRIP_PAY_REVIEW: staff decided about the pay of a failed pickup; read the job. This one can come after the job is over.
   final List<JobChange> changes;
 
   /// Answer the request before this. Null for a job.
@@ -4386,6 +4428,38 @@ extension type const VehicleApproval._(String value) implements String {
 
   static VehicleApproval _read(Object? value) =>
       VehicleApproval._(asString(value));
+}
+
+/// What a `ping` event says: its `data.object`.
+final class PingData {
+  PingData._(
+    this.json, {
+    required this.id,
+    required this.message,
+  });
+
+  /// Reads the JSON of the API. Throws a [FormatException] when a field is missing or of the wrong kind.
+  factory PingData.fromJson(Map<String, dynamic> json) => PingData._(
+        json,
+        id: read(json, 'id', asString),
+        message: read(json, 'message', asString),
+      );
+
+  /// The JSON as Waysdrop sent it, fields of a newer API included.
+  final Map<String, dynamic> json;
+
+  /// The `id` of the API.
+  final String id;
+
+  /// The `message` of the API.
+  final String message;
+
+  /// The fields this version knows, as JSON.
+  Map<String, dynamic> toJson() => {
+        'object': 'ping',
+        'id': id,
+        'message': message,
+      };
 }
 
 /// Only riders with this status. Default `ACTIVE`.

@@ -624,7 +624,7 @@ Future<void> handle(HttpRequest request, List<String?> secrets) async {
 Future<void> saveOnce(String eventId, Map<String, dynamic> body) async {}
 ```
 
-There are nine types (`courierEventTypes`). Each has its own class, and `data` has that event's fields. Events carry ids and states, never customer details: read the job with `getJob` and work with that. A message more than 5 minutes old is refused.
+There are ten typed events (`courierEventTypes`), `ping` included. Each has its own class, and `data` has that event's fields. Events carry ids and states, never customer details: read the job with `getJob` and work with that. A message more than 5 minutes old is refused.
 
 ```dart
 switch (event) {
@@ -636,7 +636,7 @@ switch (event) {
 }
 ```
 
-The test button on the courier website sends an event with the type `ping`. It is not one of the nine and not about a job, and from a live address its `livemode` is `true`. Answer 2xx and do nothing else, as for any type you don't know.
+The test button on the courier website sends `ping`, a `PingEvent`. It is not about a job, and from a live address its `livemode` is `true`: answer 2xx and do nothing else. A type this version does not know still comes through, as an `UnknownCourierEvent`.
 
 ## OAuth (Sign in with Waysdrop)
 

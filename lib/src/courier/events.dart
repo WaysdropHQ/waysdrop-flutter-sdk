@@ -18,9 +18,10 @@ import 'contract.dart';
 /// Throws a [FormatException] if a type this version knows does not have its
 /// fields, which the API's contract rules out.
 ///
-/// The test button on the courier website sends an event with the type `ping`.
-/// It comes as an [UnknownCourierEvent], as any type this version does not
-/// know: do nothing with it and answer 2xx.
+/// There are ten typed events, `ping` included: the test button on the courier
+/// website sends it, and it comes as a [PingEvent]. Do nothing with it and
+/// answer 2xx. A type this version does not know still comes through, as an
+/// [UnknownCourierEvent].
 ///
 /// ```dart
 /// final event = constructCourierEvent(rawBody, signature, secret);

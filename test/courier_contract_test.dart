@@ -154,8 +154,8 @@ void main() {
         documented.keys, containsAll(schema['enum'] as List<dynamic>? ?? []));
   });
 
-  test('the nine event types', () {
-    expect(eventTypesOf(readContract()), hasLength(9));
+  test('the ten event types', () {
+    expect(eventTypesOf(readContract()), hasLength(10));
     expect(courierEventTypes, eventTypesOf(readContract()));
   });
 }

@@ -800,16 +800,16 @@ ${_doc('`$eventType`: ${post['summary']}\n\n${post['description']}')}final class
         '        ${_quote(eventType)} => ${pascal(eventType)}Event._(json),'
     ].join('\n');
     declarations['CourierEvent'] = '''
-/// The event types Waysdrop sends a courier company about jobs, riders and
-/// vehicles. The website's test button also sends `ping`.
+/// The ten event types Waysdrop sends a courier company: jobs, riders, vehicles
+/// and `ping`, which the website's test button sends.
 const courierEventTypes = <String>[
 ${webhooks.keys.map((t) => '  ${_quote(t)},').join('\n')}
 ];
 
 /// An event Waysdrop sent you. Make one with `constructCourierEvent`, then
-/// switch on it: each class has its own typed `data`. New types can appear, and
-/// `ping` (the website's test button) is one you meet at once, so keep a default
-/// branch: do nothing there and answer 2xx.
+/// switch on it: each class has its own typed `data`. New types can appear, so
+/// keep a default branch: do nothing there and answer 2xx. Do the same for a
+/// `ping` (the website's test button).
 ///
 /// The same event can come twice: remember [id] and skip one you have handled.
 /// Events can come out of order: skip one whose [sequence] is lower than the
@@ -868,8 +868,8 @@ $cases
   Map<String, dynamic> toJson() => json;
 }
 
-$classes/// A type this version does not know: one of a newer API, or `ping` from the
-/// website's test button. Do nothing with it and answer 2xx.
+$classes/// A type this version does not know, such as one of a newer API. Do nothing
+/// with it and answer 2xx.
 final class UnknownCourierEvent extends CourierEvent {
   UnknownCourierEvent._(super.json) : super._();
 
