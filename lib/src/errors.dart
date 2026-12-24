@@ -183,10 +183,15 @@ WaysdropException waysdropExceptionFrom(
 }) {
   final message =
       body['message']?.toString() ?? reasonPhrase ?? 'request failed';
-  final status = (body['statusCode'] as int?) ?? statusCode;
-  final details = body['details'] as Map<String, dynamic>?;
-  final quota = body['quota'] as Map<String, dynamic>?;
-  final path = body['path'] as String?;
+  // A proxy's JSON need not have our shapes: a part of another kind is left out.
+  T? part<T>(String key) => switch (body[key]) {
+        final T value => value,
+        _ => null,
+      };
+  final status = part<int>('statusCode') ?? statusCode;
+  final details = part<Map<String, dynamic>>('details');
+  final quota = part<Map<String, dynamic>>('quota');
+  final path = part<String>('path');
   final seconds = retryAfter != null && _retryAfter.hasMatch(retryAfter.trim())
       ? int.parse(retryAfter.trim())
       : null;

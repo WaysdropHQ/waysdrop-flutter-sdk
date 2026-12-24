@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
@@ -5,6 +6,14 @@ import 'package:http/http.dart' as http;
 import 'errors.dart';
 import 'pkce.dart' as pkce;
 import 'types.dart';
+
+/// What can go into a header: visible ASCII. All that Waysdrop issues is.
+final _headerToken = RegExp(r'^[\x21-\x7e]+$');
+
+/// It never repeats the value.
+ArgumentError _badSecret(String name) => ArgumentError(
+    '$name is empty, or has a space, line break or other character that can\'t '
+    'be in it. It was not sent.');
 
 class OAuthClient {
   OAuthClient({
@@ -16,7 +25,13 @@ class OAuthClient {
     this.timeout = const Duration(seconds: 30),
   }) {
     validateClientId(clientId);
-    this.issuer = (issuer ?? inferOAuthIssuer(clientId)).replaceAll(RegExp(r'/$'), '');
+    // Empty or left out: a public app, which has no secret.
+    final secret = clientSecret;
+    if (secret != null && secret.isNotEmpty && !_headerToken.hasMatch(secret)) {
+      throw _badSecret('clientSecret');
+    }
+    this.issuer =
+        (issuer ?? inferOAuthIssuer(clientId)).replaceAll(RegExp(r'/$'), '');
   }
 
   final String clientId;
@@ -28,21 +43,18 @@ class OAuthClient {
 
   DiscoveryDocument? _discovery;
 
-  http.Client get _http => httpClient ?? http.Client();
-
   Future<DiscoveryDocument> getDiscovery() async {
     if (_discovery != null) return _discovery!;
-    final res = await _http
-        .get(Uri.parse('$issuer/oauth/.well-known/openid-configuration'))
-        .timeout(timeout);
-    if (res.statusCode >= 400) {
-      throw OAuthError(res.statusCode, res.body);
-    }
-    _discovery = DiscoveryDocument.fromJson(jsonDecode(res.body) as Map<String, dynamic>);
+    final json =
+        await _request('GET', '/oauth/.well-known/openid-configuration');
+    _discovery = DiscoveryDocument.fromJson(json);
     return _discovery!;
   }
 
-  String buildAuthorizeUrl({String scope = 'openid profile email', String? state, PkcePair? pkcePair}) {
+  String buildAuthorizeUrl(
+      {String scope = 'openid profile email',
+      String? state,
+      PkcePair? pkcePair}) {
     return pkce.buildAuthorizeUrl(
       '$issuer/oauth/authorize',
       clientId,
@@ -53,7 +65,8 @@ class OAuthClient {
     );
   }
 
-  Future<TokenResponse> exchangeCode(String code, {String? codeVerifier}) async {
+  Future<TokenResponse> exchangeCode(String code,
+      {String? codeVerifier}) async {
     final body = <String, String>{
       'grant_type': 'authorization_code',
       'code': code,
@@ -85,6 +98,8 @@ class OAuthClient {
   }
 
   Future<UserInfo> getUserInfo(String accessToken) async {
+    // `dart:io` would repeat a token it can't send in the text of its error.
+    if (!_headerToken.hasMatch(accessToken)) throw _badSecret('accessToken');
     final json = await _request(
       'GET',
       '/oauth/userinfo',
@@ -104,26 +119,76 @@ class OAuthClient {
     Map<String, String>? body,
     Map<String, String>? headers,
   }) async {
-    final uri = Uri.parse('$issuer$path');
     final mergedHeaders = {'Accept': 'application/json', ...?headers};
-    late http.Response res;
-    if (method == 'GET') {
-      res = await _http.get(uri, headers: mergedHeaders).timeout(timeout);
-    } else {
-      mergedHeaders['Content-Type'] = 'application/json';
-      res = await _http
-          .post(uri, headers: mergedHeaders, body: jsonEncode(body ?? {}))
-          .timeout(timeout);
-    }
-    final decoded = res.body.isEmpty ? <String, dynamic>{} : jsonDecode(res.body) as Map<String, dynamic>;
+    if (method != 'GET') mergedHeaders['Content-Type'] = 'application/json';
+    final res = await _send(method, Uri.parse('$issuer$path'),
+        headers: mergedHeaders,
+        body: method == 'GET' ? null : jsonEncode(body ?? {}));
+    final decoded = _answer(res);
     if (res.statusCode >= 400) {
+      String? text(String key) => switch (decoded[key]) {
+            final String value => value,
+            _ => null,
+          };
       throw OAuthError(
         res.statusCode,
         decoded['message']?.toString() ?? 'OAuth request failed',
-        error: decoded['error'] as String?,
-        errorDescription: decoded['error_description'] as String?,
+        error: text('error'),
+        errorDescription: text('error_description'),
       );
     }
     return decoded;
+  }
+
+  /// One exchange. It never follows a redirect, which would carry the secret or
+  /// token to another address, and [timeout] covers the whole answer.
+  Future<http.Response> _send(
+    String method,
+    Uri uri, {
+    Map<String, String>? headers,
+    String? body,
+  }) async {
+    final client = httpClient ?? http.Client();
+    final abort = Completer<void>();
+    final request =
+        http.AbortableRequest(method, uri, abortTrigger: abort.future)
+          ..followRedirects = false
+          ..headers.addAll(headers ?? const {});
+    if (body != null) request.body = body;
+    try {
+      return await client
+          .send(request)
+          .then(http.Response.fromStream)
+          .timeout(timeout, onTimeout: () {
+        abort.complete();
+        throw TimeoutException('No answer from Waysdrop', timeout);
+      });
+    } finally {
+      // A client made for this one call is closed with it.
+      if (httpClient == null) client.close();
+    }
+  }
+
+  /// The answer as a JSON object. A redirect, or a text that is not one (a
+  /// proxy's HTML page), is an [OAuthError] that repeats neither the text nor
+  /// the address: we don't know who wrote them.
+  Map<String, dynamic> _answer(http.Response res) {
+    final status = res.statusCode;
+    if (status >= 300 && status < 400) {
+      throw OAuthError(
+          status,
+          'The answer is a redirect (status $status). It is not followed, '
+          'because your credentials would go along.');
+    }
+    try {
+      if (res.body.isEmpty) return {};
+      if (jsonDecode(res.body) case final Map<String, dynamic> json) {
+        return json;
+      }
+    } on FormatException {
+      // Thrown below.
+    }
+    throw OAuthError(
+        status, 'The answer (status $status) is not from Waysdrop.');
   }
 }
