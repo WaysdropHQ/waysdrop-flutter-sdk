@@ -134,6 +134,7 @@ void main() {
       'cancelDeliveryRequest': (id) => client.cancelDeliveryRequest(id),
       'deletePackage': (id) => client.deletePackage(id),
       'getDelivery': (id) => client.getDelivery(id),
+      'resendCollectionLink': (id) => client.resendCollectionLink(id),
       'getPaymentByExternalReference': (id) =>
           client.getPaymentByExternalReference(id),
       'getStore': (id) => shop.catalogue.getStore(id),

@@ -25,7 +25,8 @@ bool verifySignature(
 WebhookEnvelope parseWebhook(Uint8List rawBody) {
   final payload = jsonDecode(utf8.decode(rawBody)) as Map<String, dynamic>;
   if (!payload.containsKey('event') || !payload.containsKey('data')) {
-    throw const FormatException('Invalid webhook payload: expected { event, data }');
+    throw const FormatException(
+        'Invalid webhook payload: expected { event, data }');
   }
   return WebhookEnvelope.fromJson(payload);
 }
@@ -242,6 +243,9 @@ void verifyWebhookV2(
 /// default branch when you switch on it. Dedupe on [id]; drop an event whose
 /// [sequence] is lower than one already applied for the same
 /// `data.object.object` + `data.object.id`.
+///
+/// On `order.*` and `payment.*`, `total` and the other amounts are in US
+/// dollars; what the shopper pays is in `charge`, in their currency.
 class WebhookEventV2 {
   const WebhookEventV2(this.json);
 

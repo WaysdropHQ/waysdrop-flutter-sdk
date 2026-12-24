@@ -134,6 +134,21 @@ class WaysdropClient {
         CancelDeliveryResponse.fromJson,
       )!;
 
+  /// Send the pickup contact a new link to confirm the courier's code
+  /// (`POST /api/deliveries/{deliveryId}/collection-link`). The old link stops
+  /// working. Use it when they did not get the link, or lost it.
+  ///
+  /// 1 a minute and 5 a day per pickup. It throws a [WaysdropException] with a
+  /// code from [collectionLinkErrorStatus]. On `COLLECTION_LINK_LIMIT`,
+  /// [WaysdropException.retryAfterSeconds] says how long to wait.
+  Future<ResendCollectionLinkResponse> resendCollectionLink(
+          String deliveryId) async =>
+      castData(
+        await _request('POST',
+            '/api/deliveries/${pathSegment(deliveryId)}/collection-link'),
+        ResendCollectionLinkResponse.fromJson,
+      )!;
+
   Future<DeliveryPackage> createOrUpdatePackage(
     Map<String, dynamic> body, {
     String? currency,
@@ -349,6 +364,7 @@ class WaysdropClient {
           statusCode: status,
           reasonPhrase: response.reasonPhrase,
           retryAfter: _header(response.headers, 'retry-after'),
+          correlationId: _header(response.headers, 'x-correlation-id'),
         );
     // The text of an answer that is not ours is never repeated.
     Never notOurs() =>

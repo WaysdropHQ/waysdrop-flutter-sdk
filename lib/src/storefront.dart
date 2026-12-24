@@ -25,10 +25,10 @@ class StorefrontApi {
   /// A branch's stock, read and set row by row.
   final StorefrontStock stock;
 
-  /// Sign a shopper in with a one-time code.
+  /// Sign a shopper in with a one-time code, and out.
   final StorefrontShoppers shoppers;
 
-  /// Quote a bag, place an order, read an order.
+  /// Quote a bag, place an order, read and list orders.
   final StorefrontOrders orders;
 
   /// An order's return: status, quote, booking.
@@ -58,6 +58,9 @@ StorefrontPage<T> _pageOf<T>(
 /// Stores, branches, products, offers and product sync. A store that is
 /// suspended, inactive or switched off answers 403 `STORE_NOT_TRADING` on every
 /// call here except [listStores].
+///
+/// Outside this group, `shoppers.me`, `shoppers.signOut`, `orders.get`,
+/// `orders.list`, `returns` and reading price offers still work for it.
 class StorefrontCatalogue {
   StorefrontCatalogue._(this._send);
 
@@ -160,7 +163,8 @@ class StorefrontStock {
       _storePath(storeId, '/branches/${pathSegment(branchId)}/stock');
 
   /// `GET .../branches/{branchId}/stock`. Pass the store's own id as
-  /// [branchId] for the main store.
+  /// [branchId] for the main store. To sell from a branch, order with the row's
+  /// `branchVariantId`, or its `branchProductId` when that is null.
   Future<StorefrontPage<StorefrontBranchStock>> list(
           String storeId, String branchId,
           {int? limit, String? cursor}) async =>
@@ -189,8 +193,10 @@ class StorefrontStock {
 
 // ---------------------------------------------------------------- shoppers
 
-/// Sign a shopper in with a one-time code. Keep the shopper token on your
-/// server and pass it per call (sent as `X-Shopper-Token`, never in the URL).
+/// Sign a shopper in with a one-time code, and out. Keep the shopper token on
+/// your server and pass it per call (sent as `X-Shopper-Token`, never in the
+/// URL). It ends 30 minutes after its last use, at the latest 2 hours after
+/// sign-in, and never changes.
 class StorefrontShoppers {
   StorefrontShoppers._(this._send);
 
@@ -207,7 +213,7 @@ class StorefrontShoppers {
       )!;
 
   /// `POST .../shoppers/verify`: the same contact, the `loginId` and the code.
-  /// Returns the shopper token.
+  /// Returns the shopper token. On staging the code is always `000000`.
   Future<StorefrontShopperSession> verify(
           String storeId, StorefrontVerifyRequest body) async =>
       castData(
@@ -230,12 +236,24 @@ class StorefrontShoppers {
             shopperRequired: true),
         StorefrontShopper.fromJson,
       )!;
+
+  /// `POST .../shoppers/sign-out`: end this shopper token at once. The
+  /// shopper's other sign-ins stay.
+  ///
+  /// `SHOPPER_TOKEN_INVALID` means it had ended already: treat it as signed
+  /// out. After any other failure the token may still work: send the sign-out
+  /// again.
+  Future<void> signOut(String storeId, {required String shopperToken}) async {
+    await _send('POST', _storePath(storeId, '/shoppers/sign-out'),
+        shopperToken: shopperToken, shopperRequired: true);
+  }
 }
 
 // ---------------------------------------------------------------- orders
 
-/// Quote a bag, place an order, read an order. 403 `STORE_NOT_TRADING` when
-/// the store cannot trade.
+/// Quote a bag, place an order, read and list orders. When the store cannot
+/// trade, [quote] and [create] answer 403 `STORE_NOT_TRADING`; [get] and [list]
+/// still work.
 class StorefrontOrders {
   StorefrontOrders._(this._send);
 
@@ -281,11 +299,43 @@ class StorefrontOrders {
             shopperToken: shopperToken),
         StorefrontOrder.fromJson,
       )!;
+
+  /// `GET .../orders`: the orders of this store and its branches placed with
+  /// any of your account's API keys, newest first. No shopper token, and
+  /// nothing about the shopper.
+  ///
+  /// To catch up after your server was down, pass the time of your last good
+  /// read, less a minute, and keep it the same on every page. An order can come
+  /// twice: save by `orderId`.
+  ///
+  /// [updatedSince] is sent as ISO 8601 UTC with a `Z`. If you have the time as
+  /// text (ISO 8601 with a zone), pass [updatedSinceText] instead: it is sent
+  /// as given. Passing both is an [ArgumentError].
+  Future<StorefrontPage<StorefrontOrderListItem>> list(
+    String storeId, {
+    DateTime? updatedSince,
+    String? updatedSinceText,
+    int? limit,
+    String? cursor,
+  }) async {
+    if (updatedSince != null && updatedSinceText != null) {
+      throw ArgumentError('Pass updatedSince or updatedSinceText, not both.');
+    }
+    final since = updatedSinceText ?? updatedSince?.toUtc().toIso8601String();
+    return _pageOf(
+      await _send('GET', _storePath(storeId, '/orders'), query: {
+        ..._query({'updatedSince': since}),
+        ..._page(limit, cursor),
+      }),
+      StorefrontOrderListItem.fromJson,
+    );
+  }
 }
 
 // ---------------------------------------------------------------- returns
 
-/// An order's return. Every call needs the shopper token.
+/// An order's return. Every call needs the shopper token. These calls still
+/// work when the store cannot trade.
 class StorefrontReturns {
   StorefrontReturns._(this._send);
 

@@ -1036,6 +1036,9 @@ class WalletDebitFx {
   const WalletDebitFx({this.rateUsdToLocal, this.source, this.capturedAt});
 
   final String? rateUsdToLocal;
+
+  @Deprecated('Waysdrop\'s own name for where the rate came from. It is still '
+      'sent; don\'t use it.')
   final String? source;
   final String? capturedAt;
 
