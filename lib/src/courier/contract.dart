@@ -224,7 +224,7 @@ abstract final class CourierErrorCode {
   /// Call from your server, and replace this key.
   static const secretKeyInBrowser = 'SECRET_KEY_IN_BROWSER';
 
-  /// 503. We cannot take this change right now. Reads still work.
+  /// 503. We cannot take this call right now. Reads often still work; in maintenance nothing does.
   ///
   /// Wait `Retry-After` seconds, then send the same request again (with the same `Idempotency-Key`, on the calls that take one). Nothing was done.
   static const serviceBusy = 'SERVICE_BUSY';
@@ -559,7 +559,8 @@ const courierErrorCodes =
   ),
   'SERVICE_BUSY': (
     status: 503,
-    meaning: 'We cannot take this change right now. Reads still work.',
+    meaning:
+        'We cannot take this call right now. Reads often still work; in maintenance nothing does.',
     nextStep:
         'Wait `Retry-After` seconds, then send the same request again (with the same `Idempotency-Key`, on the calls that take one). Nothing was done.',
   ),
@@ -1889,10 +1890,10 @@ final class JobStop {
   /// Why it failed. Null unless it failed, or while `graceEndsAt` runs.
   final StopFailReason? failedReason;
 
-  /// What the trip to this failed pickup earns, after commission. Null when it earns nothing, while staff check it, and when they reject it.
+  /// What the trip to this failed stop earns, after commission. For a drop-off it is the way there and the way back, and it is set only if staff checked it: else that pay is just part of the job's `pay`. Null when it earns nothing, while staff check it, and when they reject it.
   final MoneyWire? tripPay;
 
-  /// Set when Waysdrop staff check that pay first. It stays here after the job is over. Null: no check.
+  /// Set when Waysdrop staff check that pay first. It stays here after the job is over. Until they approve, the job's `pay` leaves it out. Null: no check.
   final TripPayReview? tripPayReview;
 
   /// A failure was reported, and counts from this time. Until then the stop can still be completed. Null: none reported.
@@ -2242,7 +2243,7 @@ extension type const StopFailReason._(String value) implements String {
       StopFailReason._(asString(value));
 }
 
-/// The check of the pay for a failed pickup.
+/// The check of the pay for a failed pickup or drop-off.
 final class TripPayReview {
   TripPayReview._(
     this.json, {
@@ -2280,7 +2281,7 @@ extension type const TripPayReviewStatus._(String value) implements String {
   /// Staff are checking it; nothing is paid yet. Next: `APPROVED` or `REJECTED`. Do: nothing, wait for `job.changed`
   static const underReview = TripPayReviewStatus._('UNDER_REVIEW');
 
-  /// Final. It was paid to your company
+  /// Final. It is paid to your company: at once, or, for a drop-off approved while the job still runs, with the job's `pay`
   static const approved = TripPayReviewStatus._('APPROVED');
 
   /// Final. It is not paid. Contact support if you have a question
@@ -2675,10 +2676,10 @@ final class StopActionResult {
   /// Drop-offs a failed pickup made pointless. Else empty.
   final List<String> skippedStopIds;
 
-  /// What the trip to a failed pickup earns, after commission. Null when it earns nothing, while staff check it, and when they reject it.
+  /// What the trip to a failed stop earns, after commission. For a drop-off, set only if staff checked it. Null when it earns nothing, while staff check it, and when they reject it.
   final MoneyWire? tripPay;
 
-  /// Set when Waysdrop staff check the trip pay of a failed pickup before paying it. Null: no check.
+  /// Set when Waysdrop staff check the trip pay of a failed pickup or drop-off before paying it. A drop-off is checked when only your server said the rider was there. Null: no check.
   final TripPayReview? tripPayReview;
 
   /// The fields this version knows, as JSON.
@@ -3450,7 +3451,7 @@ final class JobUnassignedEvent extends CourierEvent {
 
 /// `job.changed`: The state, stops or pay of your job changed, or a request got more time or opened again.
 ///
-/// Sent when: the job or one of its stops moves to another state, stops are added or removed, the pay changes, the deadline of a request moves, or an accepted request is not paid in time and opens again, or staff decide about the pay of a failed pickup. Not for a change that has its own event (assigned, cancelled, completed). A collection sends several events, first with STOPS and then with STATUS: read the job after each. With PAYMENT_MISSED and expiresAt null, none of your riders can take the job now; job.request_closed follows when the request ends.
+/// Sent when: the job or one of its stops moves to another state, stops are added or removed, the pay changes, the deadline of a request moves, or an accepted request is not paid in time and opens again, or staff decide about the pay of a failed pickup or drop-off. Not for a change that has its own event (assigned, cancelled, completed). A collection sends several events, first with STOPS and then with STATUS: read the job after each. With PAYMENT_MISSED and expiresAt null, none of your riders can take the job now; job.request_closed follows when the request ends.
 final class JobChangedEvent extends CourierEvent {
   JobChangedEvent._(super.json)
       : id = read(json, 'id', asString),
@@ -4032,7 +4033,7 @@ final class JobChangedData {
   /// The rider who has the job. Null for a request, or while the job rests at a sorting centre, between two riders.
   final String? riderId;
 
-  /// What changed. For PAY, read the job. PAYMENT_MISSED: you accepted, the customer did not pay in time, and the request is open again. The rider who accepted can't accept it again; another rider of yours can, while the job lists them in offers. A collection sends separate STOPS and STATUS events. TRIP_PAY_REVIEW: staff decided about the pay of a failed pickup; read the job. This one can come after the job is over.
+  /// What changed. For PAY, read the job. PAYMENT_MISSED: you accepted, the customer did not pay in time, and the request is open again. The rider who accepted can't accept it again; another rider of yours can, while the job lists them in offers. A collection sends separate STOPS and STATUS events. TRIP_PAY_REVIEW: staff decided about the pay of a failed pickup or drop-off; read the job. This one can come after the job is over.
   final List<JobChange> changes;
 
   /// Answer the request before this. Null for a job.
