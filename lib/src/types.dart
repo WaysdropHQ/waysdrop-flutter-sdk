@@ -580,6 +580,25 @@ class CancelDeliveryResponse {
       );
 }
 
+/// The answer of `resendCollectionLink`.
+class ResendCollectionLinkResponse {
+  const ResendCollectionLinkResponse(
+      {required this.sentTo, required this.expiresAt});
+
+  /// Where the new link went: `SMS`, `WHATSAPP`, `EMAIL` (open). Ignore one you
+  /// do not know.
+  final List<String> sentTo;
+
+  /// When the new link stops working (ISO 8601).
+  final String expiresAt;
+
+  factory ResendCollectionLinkResponse.fromJson(Map<String, dynamic> json) =>
+      ResendCollectionLinkResponse(
+        sentTo: (json['sentTo'] as List).cast<String>().toList(growable: false),
+        expiresAt: json['expiresAt'] as String,
+      );
+}
+
 class MerchantWallet {
   MerchantWallet({
     required this.id,

@@ -132,6 +132,7 @@ final pricing = await client.getPricing(
 | ----------------------------------------- | ------------------------------ | ------------------------ |
 | `createDeliveryRequest(body, {currency, idempotencyKey})` | `POST /api/request`            | `CreateDeliveryResponse` |
 | `cancelDeliveryRequest(deliveryId)`       | `POST /api/request/:id/cancel` | `CancelDeliveryResponse` |
+| `resendCollectionLink(deliveryId)`        | `POST /api/deliveries/:id/collection-link` | `ResendCollectionLinkResponse` |
 | `listDeliveries({params})`                | `GET /api/deliveries`          | `ListDeliveriesResponse` |
 | `getDelivery(deliveryId, {currency})`     | `GET /api/deliveries/:id`      | `DeliveryDetail`         |
 

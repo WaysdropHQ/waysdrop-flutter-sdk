@@ -42,6 +42,20 @@ const deliveryRequestErrorStatus = <String, int>{
   'DELIVERY_TYPE_NOT_SUPPORTED': 422,
 };
 
+/// `details.code` values [WaysdropClient.resendCollectionLink] returns.
+const collectionLinkErrorStatus = <String, int>{
+  // Not one of your deliveries.
+  'DELIVERY_NOT_FOUND': 404,
+  // No courier yet: the link is sent by itself once one takes the delivery.
+  'COLLECTION_NOT_READY': 409,
+  // Nothing to send. `details['reason']`: `FINISHED`, `NO_LINK_USED` or
+  // `NO_CONTACT`.
+  'COLLECTION_LINK_NOT_NEEDED': 409,
+  // 1 a minute and 5 a day per pickup. `details['retryAfterSec']` says how
+  // long to wait.
+  'COLLECTION_LINK_LIMIT': 429,
+};
+
 /// `details.code` values the multi-stop routes return (API 3.0.0), with
 /// their HTTP status. The API adds codes over time: match on these, and fall
 /// back on [WaysdropException.statusCode] for any other.

@@ -9,6 +9,7 @@
 - **Buy at the agreed price.** `priceOfferId` on the items of `orders.quote` and `orders.create`, when the offer's `canOrder` is true. It is sold at the agreed price or refused (`PRICE_OFFER_UNAVAILABLE`), never at the full price instead. Quote lines and order items have `priceSource` (`LIST`, `OFFER`, `PRICE_OFFER`) and `priceOfferId`.
 - **Webhook `price_offer.updated`**: `StorefrontPriceOfferUpdatedEvent`. A `switch` over every event subclass needs the new case.
 - New error codes: `PRICE_OFFER_NOT_FOUND`, `PRICE_OFFER_CHANGED`, `PRICE_OFFER_REFUSED`, `PRICE_OFFER_LIMIT`, `PRICE_OFFER_UNAVAILABLE`, `PRICE_OFFER_IN_USE`.
+- **Send the pickup link again.** `client.resendCollectionLink(deliveryId)` sends the pickup contact a new link to confirm the courier's code (1 a minute, 5 a day per pickup). `collectionLinkErrorStatus` has its error codes.
 - **Your orders, without a shopper.** `storefront.orders.list(storeId, {updatedSince, limit, cursor})`: the orders of a store and its branches placed with any of your API keys, newest first. Use `updatedSince` (or `updatedSinceText`) to catch up after your server was down.
 - **Sign a shopper out.** `storefront.shoppers.signOut(storeId, {shopperToken})` ends the token at once.
 - **How long a sign-in lasts.** A shopper token ends 30 minutes after its last use, at the latest 2 hours after sign-in: `expiresAt` and `sessionEndsAt` on `shoppers.verify` and `shoppers.me`.

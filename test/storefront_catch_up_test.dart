@@ -351,6 +351,48 @@ void main() {
     expect(progress.kind, 'BXGY');
   });
 
+  test('resendCollectionLink posts no body and says where the link went',
+      () async {
+    stub.handle = (_) => ok({
+          'sentTo': ['SMS', 'A_NEW_CHANNEL'],
+          'expiresAt': '2026-12-10T10:30:00.000Z',
+        });
+    final inNaira = WaysdropClient(
+        apiKey: apiKey, baseUrl: stub.url, displayCurrency: 'NGN');
+    addTearDown(inNaira.close);
+    final sent = await inNaira.resendCollectionLink('delivery-1');
+    final request = stub.seen.single;
+    expect('${request.method} ${request.path}',
+        'POST /api/deliveries/delivery-1/collection-link');
+    expect(request.headers['api-key'], apiKey);
+    expect(request.bytes, isEmpty);
+    expect(request.uri.hasQuery, isFalse);
+    expect(sent.sentTo, ['SMS', 'A_NEW_CHANNEL']);
+    expect(sent.expiresAt, '2026-12-10T10:30:00.000Z');
+  });
+
+  test('resendCollectionLink reports why no link was sent', () async {
+    Future<WaysdropException> resend(String code,
+            [Map<String, Object?> details = const {}]) =>
+        failure(
+            Answer.error(collectionLinkErrorStatus[code]!, code,
+                details: details),
+            () => client.resendCollectionLink('delivery-1'));
+
+    final limit = await resend('COLLECTION_LINK_LIMIT', {'retryAfterSec': 42});
+    expect(limit.statusCode, 429);
+    expect(limit.details!['retryAfterSec'], 42);
+    // This answer has no `Retry-After` header.
+    expect(limit.retryAfterSeconds, isNull);
+
+    final done =
+        await resend('COLLECTION_LINK_NOT_NEEDED', {'reason': 'NO_CONTACT'});
+    expect(done.statusCode, 409);
+    expect(done.reason, 'NO_CONTACT');
+    // Sent once each: nothing is retried.
+    expect(stub.seen, hasLength(2));
+  });
+
   test('createDeliveryRequest answers with the engine, payment and quote',
       () async {
     final debit = {'amount': money('100'), 'covers': money('100')};
