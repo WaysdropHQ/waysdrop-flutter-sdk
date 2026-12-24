@@ -1,6 +1,8 @@
 # Changelog
 
-## 2.5.0 (API 3.1.0) - unreleased
+## 2.5.0 (API 3.1.0) - 2026-12-24
+
+2.2.0, 2.3.0 and 2.4.0 were not published on their own; their changes are in 2.5.0.
 
 - **Courier API** as `CourierClient` in `package:waysdrop/courier.dart`, for a courier company's own server (plain Dart, no Flutter): all 29 operations under their API names, typed requests and answers, lists as a `Stream`, safe retries with idempotency keys, `CourierError` with a code and a next step, photo uploads and `constructCourierEvent` for the nine webhook events. A courier key (`wsc_`) must never be in an app; the client refuses to run on Android, iOS and the web. See the README and `example/courier/practice_job.dart`.
 - **Safer existing clients** (`WaysdropClient`, Storefront, `OAuthClient`). Redirects are not followed (one would have carried your key or the shopper token to the other address); a 3xx now throws with its status. An answer that is not JSON throws `WaysdropException` / `OAuthError` with the status, not a `FormatException` with the page's text. The time limit covers the whole answer, not only its first line. A token with a space or line break (`shopperToken`, `accessToken`, `clientSecret`) throws `ArgumentError` before anything is sent, without repeating it. An id that is empty, `.` or `..` throws `ArgumentError`, and a `/` in an id stays part of the id: before, either could send your key to another route. A `baseUrl` or `issuer` that no call could be sent to throws `ArgumentError` when the client is made.
