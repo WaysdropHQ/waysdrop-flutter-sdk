@@ -427,6 +427,9 @@ class CreateDeliveryResponse {
     this.chargeAmount,
     this.authorizationUrl,
     this.checkoutUrl,
+    this.engine,
+    this.payment,
+    this.quote,
   });
 
   final String id;
@@ -441,6 +444,16 @@ class CreateDeliveryResponse {
   final double? chargeAmount;
   final String? authorizationUrl;
   final String? checkoutUrl;
+
+  /// `V2`. This, [payment] and [quote] are null when `externalReference`
+  /// matched an older delivery.
+  final String? engine;
+
+  /// Your part of the payment.
+  final DeliveryRequestPayment? payment;
+
+  /// The whole delivery fee.
+  final DeliveryRequestQuote? quote;
 
   factory CreateDeliveryResponse.fromJson(Map<String, dynamic> json) =>
       CreateDeliveryResponse(
@@ -459,7 +472,101 @@ class CreateDeliveryResponse {
         chargeAmount: (json['charge_amount'] as num?)?.toDouble(),
         authorizationUrl: json['authorization_url'] as String?,
         checkoutUrl: json['checkout_url'] as String?,
+        engine: json['engine'] as String?,
+        payment: castData(json['payment'], DeliveryRequestPayment.fromJson),
+        quote: castData(json['quote'], DeliveryRequestQuote.fromJson),
       );
+}
+
+/// What was taken from one wallet.
+class DeliveryRequestDebit {
+  const DeliveryRequestDebit({required this.amount, required this.covers});
+
+  /// What left the wallet, in its own currency.
+  final MoneyWire amount;
+
+  /// The part of the charge it paid, in the delivery's currency.
+  final MoneyWire covers;
+
+  factory DeliveryRequestDebit.fromJson(Map<String, dynamic> json) =>
+      DeliveryRequestDebit(
+        amount: MoneyWire.fromJson(json['amount'] as Map<String, dynamic>),
+        covers: MoneyWire.fromJson(json['covers'] as Map<String, dynamic>),
+      );
+}
+
+/// The package value taken with the fee (`payPackageValue`).
+class DeliveryRequestPackageValue {
+  const DeliveryRequestPackageValue(
+      {required this.amount, required this.debits});
+
+  final MoneyWire amount;
+  final List<DeliveryRequestDebit> debits;
+
+  factory DeliveryRequestPackageValue.fromJson(Map<String, dynamic> json) =>
+      DeliveryRequestPackageValue(
+        amount: MoneyWire.fromJson(json['amount'] as Map<String, dynamic>),
+        debits: castList(json['debits'], DeliveryRequestDebit.fromJson),
+      );
+}
+
+/// Your part of the payment of a `createDeliveryRequest`. A retry with the
+/// same `idempotencyKey` can leave out every field but [status].
+class DeliveryRequestPayment {
+  const DeliveryRequestPayment({
+    required this.status,
+    this.method,
+    this.walletChannel,
+    this.reference,
+    this.due,
+    this.debits,
+    this.packageValue,
+  });
+
+  /// `PAID` (also when you owe nothing) or `PENDING`: the `CHECKOUT` is not
+  /// paid yet (open).
+  final String status;
+
+  /// How the delivery was paid: `WALLET`, `CHECKOUT` (open). A retry leaves it
+  /// out when you owed nothing.
+  final String? method;
+
+  /// `MERCHANT` (open).
+  final String? walletChannel;
+
+  /// As in the `payment.*` webhooks.
+  final String? reference;
+
+  /// Your part of the delivery fee; 0 when the recipient pays it all.
+  final MoneyWire? due;
+
+  /// What was taken from each wallet.
+  final List<DeliveryRequestDebit>? debits;
+  final DeliveryRequestPackageValue? packageValue;
+
+  factory DeliveryRequestPayment.fromJson(Map<String, dynamic> json) =>
+      DeliveryRequestPayment(
+        status: json['status'] as String,
+        method: json['method'] as String?,
+        walletChannel: json['walletChannel'] as String?,
+        reference: json['reference'] as String?,
+        due: castData(json['due'], MoneyWire.fromJson),
+        debits: json['debits'] == null
+            ? null
+            : castList(json['debits'], DeliveryRequestDebit.fromJson),
+        packageValue: castData(
+            json['packageValue'], DeliveryRequestPackageValue.fromJson),
+      );
+}
+
+class DeliveryRequestQuote {
+  const DeliveryRequestQuote({required this.total});
+
+  /// The whole delivery fee, whoever pays it, in the delivery's currency.
+  final MoneyWire? total;
+
+  factory DeliveryRequestQuote.fromJson(Map<String, dynamic> json) =>
+      DeliveryRequestQuote(total: castData(json['total'], MoneyWire.fromJson));
 }
 
 class CancelDeliveryResponse {

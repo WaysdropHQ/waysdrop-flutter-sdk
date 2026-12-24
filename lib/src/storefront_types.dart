@@ -134,11 +134,19 @@ class StorefrontHours {
     required this.opensAt,
     required this.timezone,
     required this.openingHours,
+    this.closedUntil,
   });
 
   final bool? openNow;
+
+  /// False while suspended, switched off or "Unavailable", and during a
+  /// planned holiday.
   final bool takingOrders;
   final String? opensAt;
+
+  /// During a holiday the store or branch planned: when it opens again; else
+  /// null.
+  final String? closedUntil;
   final String timezone;
   final List<StorefrontOpeningDay> openingHours;
 
@@ -150,6 +158,7 @@ class StorefrontHours {
         timezone: json['timezone'] as String,
         openingHours:
             _list(json['openingHours'], StorefrontOpeningDay.fromJson),
+        closedUntil: json['closedUntil'] as String?,
       );
 }
 
@@ -207,7 +216,8 @@ class StorefrontStore {
     required this.updatedAt,
   });
 
-  /// Opening state (`openNow`, `takingOrders`, `opensAt`, `timezone`, `openingHours`).
+  /// Opening state (`openNow`, `takingOrders`, `opensAt`, `closedUntil`,
+  /// `timezone`, `openingHours`).
   final StorefrontHours hours;
   final String id;
   final String? name;
@@ -270,13 +280,20 @@ class StorefrontBranchAddress {
 }
 
 class StorefrontLatLng {
-  const StorefrontLatLng({required this.lat, required this.lng});
+  const StorefrontLatLng({required this.lat, required this.lng, double? lon})
+      : lon = lon ?? lng;
 
   final double lat;
   final double lng;
 
+  /// The same as [lng], named as in delivery addresses.
+  final double lon;
+
   factory StorefrontLatLng.fromJson(Map<String, dynamic> json) =>
-      StorefrontLatLng(lat: _double(json['lat']), lng: _double(json['lng']));
+      StorefrontLatLng(
+          lat: _double(json['lat']),
+          lng: _double(json['lng']),
+          lon: _doubleOrNull(json['lon']));
 }
 
 class StorefrontBranch {
@@ -579,10 +596,23 @@ class StorefrontBranchStock {
     required this.sku,
     required this.available,
     required this.stockState,
+    this.branchProductId,
+    this.branchVariantId,
   });
 
+  /// The store's product id; null when only the branch sells it.
   final String? productId;
+
+  /// The store's variant id; also null for a product without variants.
   final String? variantId;
+
+  /// This branch's own id for the product; the API always sends it. To sell
+  /// from this branch, quote and order with [branchVariantId], or with this one
+  /// when that is null. The store's own ids sell from the main store.
+  final String? branchProductId;
+
+  /// This branch's own id for the variant; null for a product without variants.
+  final String? branchVariantId;
   final String? sku;
   final int? available;
 
@@ -596,6 +626,8 @@ class StorefrontBranchStock {
         sku: json['sku'] as String?,
         available: _intOrNull(json['available']),
         stockState: json['stockState'] as String,
+        branchProductId: json['branchProductId'] as String?,
+        branchVariantId: json['branchVariantId'] as String?,
       );
 }
 
@@ -1031,7 +1063,9 @@ final class StorefrontDeliveryScheduled extends StorefrontDelivery {
       });
 }
 
-/// `PICKUP`: only `branchId` and `notes`.
+/// `PICKUP`: only `branchId` and `notes`. Every item must be sold by that
+/// branch (`PICKUP_BRANCH_MISMATCH`): use the branch's own ids from
+/// `stock.list`.
 final class StorefrontPickup extends StorefrontDelivery {
   const StorefrontPickup({this.branchId, this.notes});
 
@@ -1184,17 +1218,28 @@ class StorefrontShipmentOpening {
   const StorefrontShipmentOpening(
       {required this.isOpenNow,
       required this.opensAt,
-      required this.opensLabel});
+      required this.opensLabel,
+      this.closedUntil,
+      this.closedUntilLabel});
 
   final bool? isOpenNow;
   final String? opensAt;
   final String? opensLabel;
+
+  /// During a planned holiday, when the seller is back. It takes no orders
+  /// until then.
+  final String? closedUntil;
+
+  /// The same in the seller's time, ready to show.
+  final String? closedUntilLabel;
 
   factory StorefrontShipmentOpening.fromJson(Map<String, dynamic> json) =>
       StorefrontShipmentOpening(
         isOpenNow: json['isOpenNow'] as bool?,
         opensAt: json['opensAt'] as String?,
         opensLabel: json['opensLabel'] as String?,
+        closedUntil: json['closedUntil'] as String?,
+        closedUntilLabel: json['closedUntilLabel'] as String?,
       );
 }
 
@@ -1302,13 +1347,17 @@ class StorefrontAppliedOffer {
     required this.code,
     required this.mechanic,
     required this.saving,
-  });
+    String? kind,
+  }) : kind = kind ?? mechanic;
 
   final String? id;
   final String? name;
   final String? code;
 
-  /// An offer kind (open): see [StorefrontOffer.kind].
+  /// How it works (open), as [StorefrontOffer.kind].
+  final String kind;
+
+  /// The same as [kind], under its first name.
   final String mechanic;
   final MoneyWire saving;
 
@@ -1318,6 +1367,7 @@ class StorefrontAppliedOffer {
         name: json['name'] as String?,
         code: json['code'] as String?,
         mechanic: json['mechanic'] as String,
+        kind: json['kind'] as String?,
         saving: MoneyWire.fromJson(json['saving'] as Map<String, dynamic>),
       );
 }
@@ -1351,9 +1401,15 @@ class StorefrontOfferProgress {
     required this.moreUnits,
     required this.moreAmount,
     required this.progressBps,
-  });
+    String? kind,
+  }) : kind = kind ?? mechanic;
 
   final String offerId;
+
+  /// How it works (open), as [StorefrontOffer.kind].
+  final String kind;
+
+  /// The same as [kind], under its first name.
   final String mechanic;
   final String text;
   final int? moreUnits;
@@ -1364,6 +1420,7 @@ class StorefrontOfferProgress {
       StorefrontOfferProgress(
         offerId: json['offerId'] as String,
         mechanic: json['mechanic'] as String,
+        kind: json['kind'] as String?,
         text: json['text'] as String,
         moreUnits: _intOrNull(json['moreUnits']),
         moreAmount: _money(json['moreAmount']),
@@ -1534,7 +1591,8 @@ class StorefrontLoginCodeSent {
       );
 }
 
-/// `POST .../shoppers/verify`: the same contact, the `loginId` and the 6-digit code.
+/// `POST .../shoppers/verify`: the same contact, the `loginId` and the 6-digit
+/// code. On staging the code is always `000000`.
 class StorefrontVerifyRequest {
   const StorefrontVerifyRequest(
       {required this.contact, required this.loginId, required this.code});
@@ -1551,17 +1609,29 @@ class StorefrontShopperSession {
   const StorefrontShopperSession(
       {required this.shopperToken,
       required this.expiresAt,
-      required this.canOrder});
+      required this.canOrder,
+      this.sessionEndsAt});
 
-  /// Keep it on your server and pass it per call. [toString] masks it.
+  /// Keep it on your server and pass it per call. It works with this API key
+  /// and this store only, and never changes. [toString] masks it.
   final String shopperToken;
+
+  /// When the token ends if it is not used again: 30 minutes after its last
+  /// use. Every call with it moves this, never past [sessionEndsAt].
   final String expiresAt;
+
+  /// When it ends however much it is used: 2 hours after sign-in.
+  final String? sessionEndsAt;
+
+  /// False for an email sign-in, which can read orders but not order or book a
+  /// return.
   final bool canOrder;
 
   factory StorefrontShopperSession.fromJson(Map<String, dynamic> json) =>
       StorefrontShopperSession(
         shopperToken: json['shopperToken'] as String,
         expiresAt: json['expiresAt'] as String,
+        sessionEndsAt: json['sessionEndsAt'] as String?,
         canOrder: json['canOrder'] as bool,
       );
 
@@ -1581,6 +1651,8 @@ class StorefrontOrderSummary {
     required this.placedAt,
     required this.total,
     required this.payment,
+    this.checkoutId,
+    this.paymentReference,
   });
 
   final String orderId;
@@ -1600,6 +1672,14 @@ class StorefrontOrderSummary {
   /// `PENDING`, `PAID`, `PAY_ON_DELIVERY`, `NOT_PAID`, `REFUNDING`, `REFUNDED` (open).
   final String payment;
 
+  /// Orders paid together share it, and the webhooks carry it. Null on an old
+  /// order.
+  final String? checkoutId;
+
+  /// The `ref` your return page gets. Orders paid together share it. Null on an
+  /// old order.
+  final String? paymentReference;
+
   factory StorefrontOrderSummary.fromJson(Map<String, dynamic> json) =>
       StorefrontOrderSummary(
         orderId: json['orderId'] as String,
@@ -1611,7 +1691,49 @@ class StorefrontOrderSummary {
         placedAt: json['placedAt'] as String,
         total: MoneyWire.fromJson(json['total'] as Map<String, dynamic>),
         payment: json['payment'] as String,
+        checkoutId: json['checkoutId'] as String?,
+        paymentReference: json['paymentReference'] as String?,
       );
+}
+
+/// One order of `orders.list`: a summary and when it last changed.
+class StorefrontOrderListItem extends StorefrontOrderSummary {
+  const StorefrontOrderListItem({
+    required super.orderId,
+    required super.orderNumber,
+    required super.branchId,
+    required super.branchName,
+    required super.status,
+    required super.method,
+    required super.placedAt,
+    required super.total,
+    required super.payment,
+    super.checkoutId,
+    super.paymentReference,
+    required this.updatedAt,
+  });
+
+  /// The last change to the order, its delivery or its refund: what
+  /// `updatedSince` asks.
+  final String updatedAt;
+
+  factory StorefrontOrderListItem.fromJson(Map<String, dynamic> json) {
+    final order = StorefrontOrderSummary.fromJson(json);
+    return StorefrontOrderListItem(
+      orderId: order.orderId,
+      orderNumber: order.orderNumber,
+      branchId: order.branchId,
+      branchName: order.branchName,
+      status: order.status,
+      method: order.method,
+      placedAt: order.placedAt,
+      total: order.total,
+      payment: order.payment,
+      checkoutId: order.checkoutId,
+      paymentReference: order.paymentReference,
+      updatedAt: json['updatedAt'] as String,
+    );
+  }
 }
 
 class StorefrontShopper {
@@ -1621,12 +1743,20 @@ class StorefrontShopper {
     required this.email,
     required this.canOrder,
     required this.orders,
+    this.expiresAt,
+    this.sessionEndsAt,
   });
 
   final String? name;
   final String? phone;
   final String? email;
   final bool canOrder;
+
+  /// When the shopper token ends if it is not used again, as this call left it.
+  final String? expiresAt;
+
+  /// When it ends however much it is used: 2 hours after sign-in.
+  final String? sessionEndsAt;
   final StorefrontPage<StorefrontOrderSummary> orders;
 
   factory StorefrontShopper.fromJson(Map<String, dynamic> json) =>
@@ -1637,6 +1767,8 @@ class StorefrontShopper {
         canOrder: json['canOrder'] as bool,
         orders: StorefrontPage.fromJson(json['orders'] as Map<String, dynamic>,
             StorefrontOrderSummary.fromJson),
+        expiresAt: json['expiresAt'] as String?,
+        sessionEndsAt: json['sessionEndsAt'] as String?,
       );
 }
 
@@ -1711,9 +1843,19 @@ class StorefrontOrderPlaced {
     required this.paymentUrl,
     required this.cancelUrlUsed,
     required this.payBefore,
+    this.checkoutId,
+    this.paymentReference,
   });
 
   final List<StorefrontPlacedOrder> orders;
+
+  /// The payment these orders share. Orders and webhooks carry it too.
+  final String? checkoutId;
+
+  /// The `ref` your return page gets (`returnUrl?ref=<paymentReference>`). Save
+  /// it to match the shopper who comes back. Coming back is not proof of
+  /// payment: read the order.
+  final String? paymentReference;
   final MoneyWire total;
   final MoneyWire dueNow;
   final MoneyWire dueOnDelivery;
@@ -1733,6 +1875,8 @@ class StorefrontOrderPlaced {
         paymentUrl: json['paymentUrl'] as String?,
         cancelUrlUsed: json['cancelUrlUsed'] as bool?,
         payBefore: json['payBefore'] as String?,
+        checkoutId: json['checkoutId'] as String?,
+        paymentReference: json['paymentReference'] as String?,
       );
 }
 
@@ -1843,7 +1987,7 @@ class StorefrontOrder {
   });
 
   /// `orderId`, `orderNumber`, `branchId`, `branchName`, `status`, `method`,
-  /// `placedAt`, `total` and `payment`.
+  /// `placedAt`, `total`, `payment`, `checkoutId` and `paymentReference`.
   final StorefrontOrderSummary summary;
 
   /// `PREPARING`, `READY_FOR_PICKUP` (open).
@@ -1984,7 +2128,9 @@ class StorefrontRefund {
     required this.settledAt,
   });
 
-  /// `AWAITING_STORE`, `DISPUTED`, `DUE`, `REFUNDED` (open).
+  /// `AWAITING_STORE`, `DISPUTED`, `DUE` (on its way), `REFUNDED`, `DECLINED`
+  /// (no refund), `NEEDS_SUPPORT` (Waysdrop support is finishing it by hand, so
+  /// it is not a "no") (open).
   final String status;
   final String receivedAt;
   final String storeDecideBy;

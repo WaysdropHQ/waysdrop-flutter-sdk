@@ -349,6 +349,7 @@ class WaysdropClient {
           statusCode: status,
           reasonPhrase: response.reasonPhrase,
           retryAfter: _header(response.headers, 'retry-after'),
+          correlationId: _header(response.headers, 'x-correlation-id'),
         );
     // The text of an answer that is not ours is never repeated.
     Never notOurs() =>

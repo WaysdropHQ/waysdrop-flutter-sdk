@@ -43,7 +43,7 @@ final account = await client.getAccount();
 client.close();
 ```
 
-Errors throw `WaysdropException` (`statusCode`, `message`, `details`, `quota`, `path`, `retryAfterSeconds`, `code`, `field`, `reason`). A 422 `RECIPIENT_PHONE_REQUIRED` throws the subclass `RecipientPhoneRequiredException`.
+Errors throw `WaysdropException` (`statusCode`, `message`, `details`, `quota`, `path`, `retryAfterSeconds`, `correlationId`, `code`, `field`, `reason`, `errors`, `nextStep`). A 422 `RECIPIENT_PHONE_REQUIRED` throws the subclass `RecipientPhoneRequiredException`.
 
 ```dart
 try {
@@ -56,12 +56,29 @@ try {
   } else if (isWaysdropException(e, 'IDEMPOTENCY_REQUEST_IN_PROGRESS')) {
     // Retry the same call, with the same key, after e.retryAfterSeconds.
   } else {
-    print('${e.statusCode} ${e.code} ${e.field} ${e.reason} ${e.message}');
+    for (final problem in e.errors) {
+      print('${problem.field}: ${problem.message}');
+    }
+    print('${e.statusCode} ${e.code} ${e.message} ${e.nextStep} ${e.correlationId}');
   }
 }
 ```
 
 `code` is `details.code` (`multiStopErrorStatus` lists the multi-stop codes with their status), `field` and `reason` are `details.field` and `details.reason`, and `retryAfterSeconds` comes from `Retry-After`. New codes can appear: fall back on `statusCode`.
+
+`commonErrorStatus` has the codes any `/api/*` call can return, and `storefrontErrorStatus` those of the Storefront API. `PRICING_UNAVAILABLE` is 422 on a delivery (sending it again does not help) and 503 on the Storefront (try again in a moment).
+
+| Status | `code` | What to do |
+| --- | --- | --- |
+| 400 | `VALIDATION_FAILED` | Fix the fields in `errors` (`field`, `message`). It is empty when no single field is wrong, such as a body that is not JSON: read `message`. |
+| 401, 403 | `API_KEY_...`, `SECRET_KEY_IN_BROWSER` | The key is missing, wrong, expired, switched off or not allowed here. `nextStep` says what to do. |
+| 402 | `API_BILLING_UNPAID` | Top up your merchant wallet. |
+| 413, 415 | `PAYLOAD_TOO_LARGE`, `UNSUPPORTED_MEDIA_TYPE` | Change the request. Sending it again does not help. |
+| 429 | `RATE_LIMITED`, `QUOTA_EXCEEDED` | Wait `retryAfterSeconds`. |
+| 503 | `MAINTENANCE` | Nothing was done. Send it again after `retryAfterSeconds`, with the same `idempotencyKey`. |
+| 503 | `SERVICE_BUSY` | The problem is on our side. Keep the key and the shopper token, and try again after `retryAfterSeconds`, with the same `idempotencyKey`. |
+
+`nextStep` is for you and your team: don't show it to shoppers. Log `correlationId`, and send it to Waysdrop support when you need help. `toString()` does not include them.
 
 ---
 
@@ -222,9 +239,11 @@ try {
 | `shoppers.sendCode(storeId, body)` | `POST .../shoppers/login-code` | `StorefrontLoginCodeSent` |
 | `shoppers.verify(storeId, body)` | `POST .../shoppers/verify` | `StorefrontShopperSession` |
 | `shoppers.me(storeId, {shopperToken, limit, cursor})` | `GET .../shoppers/me` | `StorefrontShopper` |
+| `shoppers.signOut(storeId, {shopperToken})` | `POST .../shoppers/sign-out` | `void` |
 | `orders.quote(storeId, body, {shopperToken})` | `POST .../quote` | `StorefrontBagQuote` |
 | `orders.create(storeId, body, {shopperToken, idempotencyKey})` | `POST .../orders` | `StorefrontOrderPlaced` |
 | `orders.get(storeId, orderId, {shopperToken})` | `GET .../orders/{orderId}` | `StorefrontOrder` |
+| `orders.list(storeId, {updatedSince, updatedSinceText, limit, cursor})` | `GET .../orders` | `StorefrontPage<StorefrontOrderListItem>` |
 | `priceOffers.bounds(storeId, item, {shopperToken})` | `GET .../price-offers/bounds` | `StorefrontPriceOfferBounds` |
 | `priceOffers.make(storeId, body, {shopperToken, idempotencyKey})` | `POST .../price-offers` | `StorefrontPriceOffer` |
 | `priceOffers.list(storeId, {shopperToken, limit, cursor})` | `GET .../price-offers` | `StorefrontPage<StorefrontPriceOffer>` |
@@ -234,7 +253,7 @@ try {
 | `returns.quote(storeId, orderId, body, {shopperToken})` | `POST .../orders/{orderId}/return/quote` | `StorefrontReturnQuote` |
 | `returns.book(storeId, orderId, body, {shopperToken, idempotencyKey})` | `POST .../orders/{orderId}/return` | `StorefrontReturn` |
 
-A store that is suspended, inactive or switched off answers `403 STORE_NOT_TRADING` on every call except `catalogue.listStores()` (`isWaysdropException(e, 'STORE_NOT_TRADING')`).
+A store that is suspended, inactive or switched off answers `403 STORE_NOT_TRADING` (`isWaysdropException(e, 'STORE_NOT_TRADING')`). These calls still work: `catalogue.listStores`, `shoppers.me`, `shoppers.signOut`, `orders.get`, `orders.list`, `returns`, and reading price offers.
 
 ```dart
 final sf = client.storefront;
@@ -293,10 +312,55 @@ try {
 }
 ```
 
+**Sign-in.** A `shopperToken` ends 30 minutes after its last use (`expiresAt`), and at the latest 2 hours after sign-in (`sessionEndsAt`). It never changes. Staging sends no code: it is always `000000`. When the shopper signs out of your site, end the token:
+
+```dart
+try {
+  await sf.shoppers.signOut(store, shopperToken: session.shopperToken);
+} on WaysdropException catch (e) {
+  // SHOPPER_TOKEN_INVALID: it had ended already. Anything else: it may still work, so send it again.
+  if (e.code != 'SHOPPER_TOKEN_INVALID') rethrow;
+}
+```
+
+**Orders you missed.** Webhooks tell you when an order changes. If your server was down, ask for what changed since your last good read:
+
+```dart
+// A minute back, so nothing is missed. Keep it the same on every page.
+final updatedSince = lastReadAt.subtract(const Duration(minutes: 1));
+String? cursor;
+do {
+  final orders = await sf.orders.list(store,
+      updatedSince: updatedSince, limit: 50, cursor: cursor);
+  for (final order in orders.items) {
+    await saveOrder(order); // an order can come twice: save by order.orderId
+  }
+  cursor = orders.page.nextCursor;
+} while (cursor != null);
+```
+
+It lists the orders of the store and its branches placed with any of your account's API keys, newest first, without anything about the shopper.
+
+**Match the payment.** `orders.create` gives a `checkoutId` and a `paymentReference`. Save them: the shopper comes back to your `returnUrl` with `?ref=<paymentReference>`, and orders carry both.
+
+**Sell from a branch.** A product's own ids sell from the main store. To sell from a branch, quote and order with the ids of its stock row:
+
+```dart
+final stock = await sf.stock.list(store, branchId);
+final row = stock.items
+    .firstWhere((r) => r.sku == 'BX-M-BLK' && r.stockState != 'SOLD_OUT');
+final variantId = row.branchVariantId;
+final item = variantId != null
+    ? StorefrontBagItem.variant(variantId, quantity: 1)
+    : StorefrontBagItem.product(row.branchProductId!, quantity: 1);
+final fromBranch =
+    await sf.orders.quote(store, StorefrontQuoteRequest(items: [item]));
+```
+
 - **One thing per request shape:** a stock row is built with `StorefrontStockRow.bySku`, `.byVariantId` or `.byProductId` (exactly one identifier); a bag item is `StorefrontBagItem.variant` (with an optional `productId`) or `.product`; a delivery is `StorefrontDeliveryNow` (no date or slot), `StorefrontDeliveryScheduled` (needs `date` and `slot`) or `StorefrontPickup` (`branchId` and `notes` only); a sign-in contact is `StorefrontPhone` or `StorefrontEmail`. Invalid combinations cannot be written.
 - **Open enums:** what the server sends back (`status`, `stockState`, error codes, ...) is a `String`, so a value the SDK does not know yet never fails a parse. Request enums (`StorefrontReturnReason`, `StorefrontDeliverySpeed`, `StorefrontSyncStatus`) are closed.
 - **Row results are not errors:** `stock.set()` and `catalogue.syncProducts()` answer 200 even when rows fail; read each row's `status` and `error`.
-- **Errors:** `storefrontErrorStatus` maps each `details.code` to its HTTP status; `WaysdropException.code`, `.details` and `.retryAfterSeconds` (a 429) carry the rest.
+- **Errors:** `storefrontErrorStatus` maps each `details.code` to its HTTP status (with `commonErrorStatus` for any call); `WaysdropException.code`, `.details`, `.nextStep`, `.correlationId` and `.retryAfterSeconds` carry the rest. See [Client](#client).
 - **Webhooks (v2):** `storefrontWebhookEventTypes` (`product.updated`, `product.deleted`, `inventory.updated`, `offer.updated`, `store.updated`, `price_offer.updated`). After you verify the signature of the raw body, `parseStorefrontWebhookEvent(raw)` returns a sealed `StorefrontWebhookEvent` (switch over `StorefrontInventoryUpdatedEvent` and the others), and `isStorefrontWebhookEvent(decoded, 'inventory.updated')` checks the type of an already decoded event (a type check only). An `inventory.updated` id is `<branchId>:<item id>`, not a UUID. On `store.updated`, read every list in `reload` again.
 
 ### Wallet & payments
@@ -359,6 +423,8 @@ An endpoint sends one of two formats. **v2** endpoints (managed under `/v2/webho
 | `constructWebhookEventV2(rawBody, header, secrets, {toleranceSeconds, now})` | The same check, then returns the parsed `WebhookEventV2`                   |
 
 Header: `Waysdrop-Signature: t=<unix seconds>,v1=<hex>[,v1=<hex>]`, where each `v1` is lowercase hex `HMAC-SHA256(key = your endpoint secret "whsec_…", message = t + "." + rawBody)`. The timestamp is inside the MAC, so a captured request cannot be replayed once it is older than the tolerance (default 300 s either way, set with `toleranceSeconds`; `now` returns unix **seconds**, for tests). A negative tolerance throws `ArgumentError`, never a pass.
+
+**Money on `order.*` and `payment.*`.** `total` and the other amounts are in US dollars. What the shopper pays is in `charge`, in their currency. An `order.*` object also has `checkoutId` and `paymentReference`; `client.storefront.orders.get` gives you the whole order, typed.
 
 **Secret rotation.** After a rotate, Waysdrop signs with the new and the previous secret (one `v1` each) until the previous one expires. Pass both during the window: `[currentSecret, previousSecret]`. Null and empty entries are skipped.
 

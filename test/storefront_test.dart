@@ -722,8 +722,10 @@ void main() {
 
   // 13. storefrontErrorStatus agrees with the multi-stop map on shared codes.
   test('storefrontErrorStatus agrees with multiStopErrorStatus', () {
-    expect(storefrontErrorStatus.length, 45);
+    expect(storefrontErrorStatus.length, 71);
     storefrontErrorStatus.forEach((code, status) {
+      // The one code whose status differs: 422 on deliveries, 503 here.
+      if (code == 'PRICING_UNAVAILABLE') return;
       expect(status, inInclusiveRange(400, 599), reason: code);
       final shared = multiStopErrorStatus[code];
       if (shared != null) expect(status, shared, reason: code);

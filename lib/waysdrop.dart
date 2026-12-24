@@ -1,3 +1,4 @@
+export 'src/courier/contract.dart' show FieldError;
 export 'src/json.dart';
 export 'src/money.dart';
 export 'src/multi_stop.dart';
