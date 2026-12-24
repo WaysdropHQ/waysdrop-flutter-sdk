@@ -6,6 +6,7 @@ import 'dart:convert';
 
 import 'package:test/test.dart';
 import 'package:waysdrop/oauth.dart';
+import 'package:waysdrop/src/safety.dart' show checkedBaseUrl;
 import 'package:waysdrop/waysdrop.dart';
 
 import 'support/stub_server.dart';
@@ -121,6 +122,90 @@ void main() {
           () => WaysdropClient(apiKey: '$apiKey$token'), throwsArgumentError);
     }
     expect(stub.seen, isEmpty);
+  });
+
+  /// Every call that puts your text into a path.
+  Map<String, Future<Object?> Function(String id)> byId() {
+    final client = merchant();
+    final shop = client.storefront;
+    const token = 'tok';
+    const key = 'k1';
+    return {
+      'cancelDeliveryRequest': (id) => client.cancelDeliveryRequest(id),
+      'deletePackage': (id) => client.deletePackage(id),
+      'getDelivery': (id) => client.getDelivery(id),
+      'getPaymentByExternalReference': (id) =>
+          client.getPaymentByExternalReference(id),
+      'getStore': (id) => shop.catalogue.getStore(id),
+      'getProduct': (id) => shop.catalogue.getProduct('s', id),
+      'stock.list': (id) => shop.stock.list('s', id),
+      'orders.get': (id) => shop.orders.get('s', id, shopperToken: token),
+      'returns.get': (id) => shop.returns.get('s', id, shopperToken: token),
+      'priceOffers.get': (id) =>
+          shop.priceOffers.get('s', id, shopperToken: token),
+      'priceOffers.accept': (id) => shop.priceOffers
+          .accept('s', id, shopperToken: token, idempotencyKey: key),
+      'priceOffers.withdraw': (id) => shop.priceOffers
+          .withdraw('s', id, shopperToken: token, idempotencyKey: key),
+    };
+  }
+
+  test('an id cannot lead a call to another route', () async {
+    stub.handle = (_) => const Answer('{}', status: 404);
+    for (final call in byId().entries) {
+      for (final bad in ['', '.', '..']) {
+        // An error of the Future, so `catchError` sees it too.
+        await expectLater(call.value(bad), throwsArgumentError,
+            reason: '${call.key} "$bad"');
+      }
+    }
+    expect(stub.seen, isEmpty);
+
+    for (final call in byId().entries) {
+      stub.seen.clear();
+      await expectLater(
+          call.value('../wallet?x=1'), throwsA(isA<WaysdropException>()));
+      expect(stub.seen.single.uri.toString(), contains('..%2Fwallet%3Fx%3D1'),
+          reason: call.key);
+    }
+  });
+
+  test('a bad base address is an error when the client is made', () {
+    for (final url in [
+      '',
+      'api.waysdrop.com',
+      '/proxy',
+      'htp://a.example',
+      'https://',
+      'http://[$private',
+      'https://a.example:99999',
+      'https://a.exa mple',
+      'https://a.example?k=$private',
+      'https://a.example#x',
+    ]) {
+      final refused = throwsA(isA<ArgumentError>()
+          .having((e) => '$e', 'text', isNot(contains(private))));
+      expect(() => WaysdropClient(apiKey: apiKey, baseUrl: url), refused,
+          reason: url);
+      expect(
+          () => OAuthClient(
+              clientId: clientId,
+              redirectUri: 'https://shop.example/callback',
+              issuer: url),
+          refused,
+          reason: url);
+    }
+    for (final url in [
+      'http://localhost:3000/',
+      'http://api.test/v1',
+      'http://[::1]:8080',
+    ]) {
+      WaysdropClient(apiKey: apiKey, baseUrl: url).close();
+    }
+    // In a web page, a path is the page's own server.
+    expect(checkedBaseUrl('/proxy/', 'baseUrl', web: true), '/proxy');
+    expect(() => checkedBaseUrl('proxy', 'baseUrl', web: true),
+        throwsArgumentError);
   });
 
   test('real tokens and a public app without a secret are accepted', () async {

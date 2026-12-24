@@ -3,12 +3,10 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import '../safety.dart';
 import 'errors.dart';
 import 'pkce.dart' as pkce;
 import 'types.dart';
-
-/// What can go into a header: visible ASCII. All that Waysdrop issues is.
-final _headerToken = RegExp(r'^[\x21-\x7e]+$');
 
 /// It never repeats the value.
 ArgumentError _badSecret(String name) => ArgumentError(
@@ -27,11 +25,11 @@ class OAuthClient {
     validateClientId(clientId);
     // Empty or left out: a public app, which has no secret.
     final secret = clientSecret;
-    if (secret != null && secret.isNotEmpty && !_headerToken.hasMatch(secret)) {
+    if (secret != null && secret.isNotEmpty && !visibleAscii.hasMatch(secret)) {
       throw _badSecret('clientSecret');
     }
     this.issuer =
-        (issuer ?? inferOAuthIssuer(clientId)).replaceAll(RegExp(r'/$'), '');
+        checkedBaseUrl(issuer ?? inferOAuthIssuer(clientId), 'issuer');
   }
 
   final String clientId;
@@ -99,7 +97,7 @@ class OAuthClient {
 
   Future<UserInfo> getUserInfo(String accessToken) async {
     // `dart:io` would repeat a token it can't send in the text of its error.
-    if (!_headerToken.hasMatch(accessToken)) throw _badSecret('accessToken');
+    if (!visibleAscii.hasMatch(accessToken)) throw _badSecret('accessToken');
     final json = await _request(
       'GET',
       '/oauth/userinfo',

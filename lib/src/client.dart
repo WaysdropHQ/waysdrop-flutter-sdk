@@ -6,13 +6,11 @@ import 'package:http/http.dart' as http;
 import 'errors.dart';
 import 'json.dart';
 import 'multi_stop.dart';
+import 'safety.dart';
 import 'storefront.dart';
 import 'types.dart';
 
 final _idempotencyKey = RegExp(r'^[A-Za-z0-9_.:-]{1,255}$');
-
-/// What can go into a header: visible ASCII.
-final _headerToken = RegExp(r'^[\x21-\x7e]+$');
 
 void _checkIdempotencyKey(String key) {
   if (_idempotencyKey.hasMatch(key)) return;
@@ -40,8 +38,7 @@ class WaysdropClient {
     this.correlationId,
     http.Client? httpClient,
   })  : _apiKey = apiKey,
-        _baseUrl =
-            (baseUrl ?? inferBaseUrl(apiKey)).replaceAll(RegExp(r'/$'), ''),
+        _baseUrl = checkedBaseUrl(baseUrl ?? inferBaseUrl(apiKey), 'baseUrl'),
         _http = httpClient ?? http.Client() {
     validateApiKey(apiKey);
   }
@@ -133,7 +130,7 @@ class WaysdropClient {
   Future<CancelDeliveryResponse> cancelDeliveryRequest(
           String deliveryId) async =>
       castData(
-        await _post('/api/request/$deliveryId/cancel', {}),
+        await _post('/api/request/${pathSegment(deliveryId)}/cancel', {}),
         CancelDeliveryResponse.fromJson,
       )!;
 
@@ -148,7 +145,7 @@ class WaysdropClient {
       )!;
 
   Future<void> deletePackage(String packageId) async {
-    await _request('DELETE', '/api/package/$packageId');
+    await _request('DELETE', '/api/package/${pathSegment(packageId)}');
   }
 
   Future<List<DeliveryPackage>> listPackages({String? currency}) async =>
@@ -193,7 +190,7 @@ class WaysdropClient {
   Future<DeliveryDetail> getDelivery(String deliveryId,
           {String? currency}) async =>
       castData(
-        await _get('/api/deliveries/${Uri.encodeComponent(deliveryId)}',
+        await _get('/api/deliveries/${pathSegment(deliveryId)}',
             query: _currencyQuery(currency)),
         DeliveryDetail.fromJson,
       )!;
@@ -241,7 +238,7 @@ class WaysdropClient {
 
   Future<Map<String, dynamic>> getPaymentByExternalReference(
       String externalReference) async {
-    final encoded = Uri.encodeComponent(externalReference);
+    final encoded = pathSegment(externalReference);
     final data = await _get('/api/payments/by-external-reference/$encoded');
     return Map<String, dynamic>.from(data as Map);
   }
@@ -287,7 +284,7 @@ class WaysdropClient {
           'shopperToken is required: sign the shopper in first');
     }
     // `dart:io` would repeat a token it can't send in the text of its error.
-    if (shopperToken != null && !_headerToken.hasMatch(shopperToken)) {
+    if (shopperToken != null && !visibleAscii.hasMatch(shopperToken)) {
       throw ArgumentError(
           'shopperToken has a space, line break or other character that '
           'can\'t be in it. It was not sent.');

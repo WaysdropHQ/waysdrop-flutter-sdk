@@ -401,7 +401,7 @@ For companies whose riders deliver on Waysdrop: get job requests, accept them, c
 
 It is for your **server**. It is plain Dart: no Flutter needed.
 
-> **Never put a courier key in a Flutter app, a desktop app or a web page.** Anyone can copy it out of them and run your company's jobs. The client refuses to run on the web. A rider app of your own must call your server, and your server calls Waysdrop.
+> **Never put a courier key in a Flutter app, a desktop app or a web page.** Anyone can copy it out of them and run your company's jobs. `CourierClient` throws on Android, iOS and the web. A rider app of your own must call your server, and your server calls Waysdrop.
 
 ```dart
 import 'dart:io';

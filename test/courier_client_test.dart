@@ -10,7 +10,7 @@ import 'package:http/http.dart' as http;
 import 'package:test/test.dart';
 import 'package:waysdrop/courier.dart';
 import 'package:waysdrop/src/courier/http.dart'
-    show courierJitter, courierRetryWait;
+    show courierJitter, courierPlatform, courierRetryWait;
 
 import 'support/contract_document.dart';
 import 'support/stub_server.dart';
@@ -107,6 +107,9 @@ void main() {
         'api.example.com',
         'https://user:pw@a.example',
         'https://a.example/?x=1',
+        'https://a.example:99999',
+        'https://a.exa mple',
+        'http://[bad',
       ]) {
         expect(
             () => CourierClient(apiKey: key, baseUrl: url), throwsArgumentError,
@@ -120,6 +123,23 @@ void main() {
           throwsArgumentError);
       expect(() => CourierClient(apiKey: key, maxRetries: 11),
           throwsArgumentError);
+    });
+
+    test('an Android or iOS app and a web page are refused', () {
+      expect(courierPlatform, Platform.operatingSystem);
+      addTearDown(() => courierPlatform = Platform.operatingSystem);
+      for (final platform in ['android', 'ios', 'web']) {
+        courierPlatform = platform;
+        expect(
+            () => CourierClient(apiKey: key),
+            throwsA(isA<UnsupportedError>().having((e) => e.message, 'message',
+                allOf(contains('your own server'), isNot(contains(key))))),
+            reason: platform);
+      }
+      for (final platform in ['linux', 'macos', 'windows']) {
+        courierPlatform = platform;
+        CourierClient(apiKey: key).close();
+      }
     });
 
     test('an id that would reach another route sends nothing', () async {

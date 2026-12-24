@@ -21,8 +21,8 @@ part 'operations.dart';
 /// you the answer's `data`, or fails with a [CourierError].
 ///
 /// **Never ship the key in an app or a web page**: anyone could copy it out.
-/// This client refuses to run on the web; a mobile or desktop app must call
-/// your own server instead.
+/// This client refuses to run on the web, Android and iOS. A desktop app must
+/// not hold it either: every app calls your own server instead.
 ///
 /// Options, on every call: `timeout` (for one try), `cancel` (a
 /// [CourierCancelToken]) and `correlationId` (your own id for the call). Writes
@@ -41,7 +41,7 @@ final class CourierClient with _Operations {
   /// that goes through a proxy; you close it yourself.
   ///
   /// Throws an [ArgumentError] for a missing or wrong key or setting, without
-  /// repeating the key, and an [UnsupportedError] on the web.
+  /// repeating the key, and an [UnsupportedError] on the web, Android and iOS.
   CourierClient({
     required String? apiKey,
     String? baseUrl,

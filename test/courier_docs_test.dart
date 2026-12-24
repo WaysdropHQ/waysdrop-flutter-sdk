@@ -76,7 +76,10 @@ void main() {
     File('${directory.path}/run.cjs').writeAsStringSync(
         "globalThis.self = globalThis;\nrequire('./main.js');\n");
     final result = await Process.run('node', ['${directory.path}/run.cjs']);
-    expect(result.stdout, startsWith('REFUSED CourierClient works on your'),
+    expect(
+        result.stdout,
+        allOf(startsWith('REFUSED CourierClient works on your server'),
+            contains('your own server')),
         reason: '${result.stderr}');
   },
       skip: Process.runSync('which', ['node']).exitCode == 0

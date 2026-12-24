@@ -7,10 +7,11 @@ import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
+import '../platform_web.dart' if (dart.library.io) '../platform_io.dart';
+import '../safety.dart';
 import 'contract.dart';
 import 'errors.dart';
 import 'files.dart';
-import 'platform_web.dart' if (dart.library.io) 'platform_io.dart';
 
 const _liveUrl = 'https://api.waysdrop.com';
 const _stagingUrl = 'https://staging-api.waysdrop.com';
@@ -38,8 +39,20 @@ const _gatewayFailed = {500, 502, 503, 504};
 final _courierKey = RegExp(r'^wsc_[A-Za-z0-9_]+$');
 final _idempotencyKeyShape = RegExp(r'^[A-Za-z0-9_.:-]{1,255}$');
 final _idShape = RegExp(r'^[A-Za-z0-9_-]+$');
-final _visibleText = RegExp(r'^[\x21-\x7e]+$');
 final _delta = RegExp(r'^[0-9]{1,6}$');
+
+/// Where the client runs. Tests replace it.
+String courierPlatform = platformName;
+
+/// Why the client will not work on [platform], or null when it will. What is
+/// inside an app or a web page can be read by whoever has it. A desktop app
+/// looks the same as a server from here, so the docs say it too.
+String? courierRefusal(String platform) => switch (platform) {
+      'web' || 'android' || 'ios' => 'CourierClient works on your server only: '
+          'a courier key in an app or a web page can be taken out of it. Call '
+          'Waysdrop from your own server, and have your app call that server.',
+      _ => null,
+    };
 
 /// The random part of a wait, from 0 to 1. Tests replace it.
 double Function() courierJitter = Random().nextDouble;
@@ -240,10 +253,8 @@ final class CourierHttp {
 
   /// The key's own words, never the key: it must not reach a log.
   static String _checkKey(String? key) {
-    if (courierOnWeb) {
-      throw UnsupportedError(
-          'CourierClient works on your server only. In a web page anyone could '
-          'copy your key.');
+    if (courierRefusal(courierPlatform) case final why?) {
+      throw UnsupportedError(why);
     }
     if (key == null || key.isEmpty) {
       throw ArgumentError(
@@ -268,19 +279,18 @@ final class CourierHttp {
 
   /// The key goes to this address, so it must be encrypted on the way.
   static String _checkBaseUrl(String text) {
-    final url = Uri.tryParse(text);
-    if (url == null || url.host.isEmpty) {
+    final url = parseBaseUrl(text);
+    if (url == null) {
       throw ArgumentError(
-          'baseUrl must be a full address, such as https://api.example.com');
+          'baseUrl must be a full address, such as https://api.example.com, '
+          'without ? or #');
     }
     const thisComputer = {'localhost', '127.0.0.1', '::1'};
-    if (url.scheme != 'https' &&
-        !(url.scheme == 'http' && thisComputer.contains(url.host))) {
+    if (url.scheme != 'https' && !thisComputer.contains(url.host)) {
       throw ArgumentError('baseUrl must start with https://');
     }
-    if (url.userInfo.isNotEmpty || url.hasQuery || url.hasFragment) {
-      throw ArgumentError(
-          'baseUrl must be only an address: no password, ? or #');
+    if (url.userInfo.isNotEmpty) {
+      throw ArgumentError('baseUrl must not hold a password');
     }
     return url.toString().replaceAll(RegExp(r'/+$'), '');
   }
@@ -391,7 +401,7 @@ final class CourierHttp {
       if (reason case final why?) throw why;
       // Nothing of the error's text: it may hold the request.
       throw _clientError(context, CourierErrorCode.connectionFailed,
-          'Could not reach Waysdrop${courierNetworkCode(error)}.');
+          'Could not reach Waysdrop${networkCode(error)}.');
     } finally {
       timer.cancel();
       forget?.call();
@@ -484,7 +494,7 @@ final class CourierHttp {
   }
 
   Map<String, String> _headers(String? correlationId, String? idempotencyKey) {
-    if (correlationId != null && !_visibleText.hasMatch(correlationId)) {
+    if (correlationId != null && !visibleAscii.hasMatch(correlationId)) {
       throw ArgumentError(
           'correlationId must be plain text without spaces. A UUID is best.');
     }
@@ -517,7 +527,7 @@ final class CourierHttp {
     final stream = switch (file) {
       CourierFileBytes(:final bytes) => Stream.value(bytes),
       CourierFileStream(:final stream) => stream,
-      CourierFilePath(:final path) => openCourierPath(path),
+      CourierFilePath(:final path) => openPath(path),
     };
     final done = Completer<Uint8List>();
     final read = BytesBuilder();
