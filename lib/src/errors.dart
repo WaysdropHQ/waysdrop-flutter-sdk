@@ -4,7 +4,7 @@ import 'courier/errors.dart' show CourierErrorDetails;
 /// `details.code` values any `/api/*` call can return, with their HTTP status:
 /// the request can't be read, the key is refused, a limit is reached, or
 /// Waysdrop is busy. [WaysdropException.nextStep] says what to do about a
-/// refused key, a limit and `SERVICE_BUSY`.
+/// refused key, a limit, `SERVICE_BUSY` and `MAINTENANCE`.
 const commonErrorStatus = <String, int>{
   // A field is wrong: see [WaysdropException.errors].
   'VALIDATION_FAILED': 400,
