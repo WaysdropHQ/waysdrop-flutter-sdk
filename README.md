@@ -737,7 +737,7 @@ final user = await oauth.getUserInfo(tokens.accessToken);
 
 OAuth responses are raw JSON. Errors throw `OAuthError`.
 
-See [OAuth docs](https://docs.waysdrop.com/get-started/oauth).
+See [OAuth docs](https://www.waysdrop.com/doc/get-started/oauth) (for partners: sign in with your Waysdrop account and ask for access).
 
 ---
 
