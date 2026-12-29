@@ -366,4 +366,19 @@ void main() {
             Uint8List.fromList(utf8.encode(body)), 't=$t0,v1=$sig', key),
         isFalse);
   });
+
+  test('delivery method comes through, known, null or unknown', () {
+    for (final method in [DeliveryMethod.store, null, 'drone']) {
+      final data = utf8.encode(jsonEncode({
+        'id': 'evt_m',
+        'type': 'delivery.collected',
+        'data': {
+          'object': {'object': 'delivery', 'id': 'd1', 'method': method},
+        },
+      }));
+      final event = constructWebhookEventV2(data, sign([s1], '$t0', data), s1,
+          now: at(t0));
+      expect((event.data!['object'] as Map)['method'], method);
+    }
+  });
 }
