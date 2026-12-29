@@ -305,3 +305,14 @@ WebhookEventV2 constructWebhookEventV2(
   }
   throw invalid;
 }
+
+/// Who brings a delivery: `data['object']['method']` of a `delivery.*` event.
+/// With [store] the store brings the order itself: `courier` is null and
+/// `delivery.assigned` is not sent. It is null on a store order not accepted
+/// yet, one the shopper collects, or one from before this field. The list can
+/// grow.
+abstract final class DeliveryMethod {
+  static const courier = 'courier';
+  static const warehouse = 'warehouse';
+  static const store = 'store';
+}
