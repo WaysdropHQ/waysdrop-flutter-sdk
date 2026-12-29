@@ -157,7 +157,7 @@ void main() {
       expect(e.correlationId, 'corr-1');
       expect(e.errors, isEmpty);
     }
-    expect(commonErrorStatus, hasLength(21));
+    expect(commonErrorStatus, hasLength(22));
   });
 
   test('a code added later still arrives, and PRICE_OFFER_LIMIT has no wait',

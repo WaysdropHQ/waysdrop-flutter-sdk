@@ -461,7 +461,8 @@ void main() {
 
   group('createDeliveryRequest', () {
     const body = {'origin': 'Ikeja, Lagos', 'destination': 'Lekki, Lagos'};
-    final created = ok({'id': 'p2p-1', 'status': 'PENDING', 'deliveryId': 'd-1'});
+    final created =
+        ok({'id': 'p2p-1', 'status': 'PENDING', 'deliveryId': 'd-1'});
 
     test('sends its optional idempotency key', () async {
       final stub = Stub(201, created);
@@ -477,8 +478,8 @@ void main() {
     test('sends no key when none is given', () async {
       final stub = Stub(201, created);
       await stub.client().createDeliveryRequest(body);
-      expect(stub.requests.single.headers.containsKey('Idempotency-Key'),
-          isFalse);
+      expect(
+          stub.requests.single.headers.containsKey('Idempotency-Key'), isFalse);
     });
 
     test('refuses a bad key before any request', () async {
@@ -592,8 +593,8 @@ void main() {
       );
     });
 
-    test('the code table has 31 entries', () {
-      expect(multiStopErrorStatus, hasLength(32));
+    test('the code table has 34 entries', () {
+      expect(multiStopErrorStatus, hasLength(34));
     });
 
     for (final entry in multiStopErrorStatus.entries) {

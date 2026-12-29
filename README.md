@@ -66,13 +66,16 @@ try {
 
 `code` is `details.code` (`multiStopErrorStatus` lists the multi-stop codes with their status), `field` and `reason` are `details.field` and `details.reason`, and `retryAfterSeconds` comes from `Retry-After`. New codes can appear: fall back on `statusCode`.
 
-`commonErrorStatus` has the codes any `/api/*` call can return, and `storefrontErrorStatus` those of the Storefront API. `PRICING_UNAVAILABLE` is 422 on a delivery (sending it again does not help) and 503 on the Storefront (try again in a moment).
+`commonErrorStatus` has the codes any `/api/*` call can return, `storefrontErrorStatus` those of the Storefront API, `paymentErrorStatus` those of `createPaymentCheckout`, `cancelDeliveryErrorStatus` those of cancelling, and `webhookErrorStatus` those of `client.webhooks`. `PRICING_UNAVAILABLE` is 422 on a delivery (sending it again does not help) and 503 on the Storefront (try again in a moment).
 
 | Status | `code` | What to do |
 | --- | --- | --- |
 | 400 | `VALIDATION_FAILED` | Fix the fields in `errors` (`field`, `message`). It is empty when no single field is wrong, such as a body that is not JSON: read `message`. |
 | 401, 403 | `API_KEY_...`, `SECRET_KEY_IN_BROWSER` | The key is missing, wrong, expired, switched off or not allowed here. `nextStep` says what to do. |
 | 402 | `API_BILLING_UNPAID` | Top up your merchant wallet. |
+| 403 | `API_KEY_STORE_SUSPENDED` | Waysdrop suspended a store of your account. Contact support. The same key works again when the suspension ends. |
+| 409 | `IDEMPOTENCY_KEY_REUSED` | This key was used with another body. Nothing was done. To retry, send the first body again; for something new, use a new key. |
+| 422 | `PAYMENT_UNAVAILABLE` | We can't open a payment page for this amount or country. Nothing was created or charged. |
 | 413, 415 | `PAYLOAD_TOO_LARGE`, `UNSUPPORTED_MEDIA_TYPE` | Change the request. Sending it again does not help. |
 | 429 | `RATE_LIMITED`, `QUOTA_EXCEEDED` | Wait `retryAfterSeconds`. |
 | 503 | `MAINTENANCE` | Nothing was done. Send it again after `retryAfterSeconds`, with the same `idempotencyKey`. |
@@ -126,6 +129,34 @@ final pricing = await client.getPricing(
 | `deletePackage(packageId)`                | `DELETE /api/package/:id` | `void`                  |
 | `listPackages({currency})`                | `GET /api/packages`       | `List<DeliveryPackage>` |
 
+#### Photos of a package
+
+| Method | HTTP | Returns |
+| --- | --- | --- |
+| `uploadImages(files)` | `POST /file/bulk-upload?use=delivery` | `UploadImagesResponse` |
+
+Upload the photo first, then save its address on the package:
+
+```dart
+final uploaded = await client.uploadImages([const ImageFile.path('./shoes.jpg')]);
+final image = uploaded.urls.first.url;
+if (image == null) throw StateError('The photo was not saved. Send it again.');
+
+await client.createOrUpdatePackage({
+  'name': 'Shoes',
+  'quantity': 1,
+  'weight': const PackageWeightInput(value: '1.2', unit: PackageWeightUnit.kg).toJson(),
+  'image': image, // within 24 hours of the upload
+});
+```
+
+- **What you can send:** 1 to 7 images of up to 9 MB each, as JPG, PNG, WebP, GIF or AVIF. An image is `ImageFile.bytes`, `ImageFile.stream` or `ImageFile.path` (not in a web page: there are no files there).
+- **iPhone photos** are often HEIC files, which are not accepted. Turn them into a JPG or PNG first.
+- **A wrong file is refused before anything is sent**, with an `ArgumentError` that says which one and why. The API checks again, and answers with status 400, 413 or 415.
+- **`urls` has one entry per image, in your order.** One that could not be saved has `error` `UPLOAD_FAILED` and no `url`: send that one again.
+- **Photos are private.** An address opens for 15 to 30 minutes, so don't save it to show later.
+- Each upload is one billed call, however many images it has. Seven large photos can take longer than 30 seconds to send: give the client a longer `timeout`.
+
 ### Deliveries
 
 | Method                                    | HTTP                           | Returns                  |
@@ -136,7 +167,7 @@ final pricing = await client.getPricing(
 | `listDeliveries({params})`                | `GET /api/deliveries`          | `ListDeliveriesResponse` |
 | `getDelivery(deliveryId, {currency})`     | `GET /api/deliveries/:id`      | `DeliveryDetail`         |
 
-To make a retry of a create safe, pass one `idempotencyKey` per delivery and send the same key on every retry: a repeat returns the first delivery and charges nothing again.
+To make a retry of a create safe, pass an `idempotencyKey`: use a new key for each delivery, and the same key with the same body on every retry of it. You then get the first delivery back and are charged once. The same key with another body is a 409 `IDEMPOTENCY_KEY_REUSED`: nothing is created or charged. Without a key, every call creates a delivery.
 
 `listDeliveries` accepts a `Map<String, String>` with keys like `status`, `search`, `page`, `limit`.
 
@@ -191,7 +222,7 @@ final quote = await client.quoteMultiStopDelivery(DeliveryStopsRequest(
 ));
 print(parseMinorUnits(quote.total)); // 750000: integer minor units
 
-// 3. Book it within 15 minutes. One idempotency key per booking; reuse it on every retry.
+// 3. Book it within 15 minutes. One idempotency key per booking: send the same key and the same body on every retry.
 final idempotencyKey = 'order-48291:1'; // any key matching ^[A-Za-z0-9_.:-]{1,255}$, e.g. a UUID
 try {
   final booked = await client.createMultiStopDelivery(
@@ -217,6 +248,7 @@ try {
 ```
 
 - **Either/or:** a create books a `CreateFromQuote` (the price you were quoted) **or** a `CreateFromStops` (priced now). `CheckoutPayment` carries `callbackUrl` and `WalletPayment` carries `walletCurrency`, and `TimingScheduled` always carries its slot, so the illegal combinations (a stop option beside a `quoteId`, `callbackUrl` with `WALLET`, a `SCHEDULED` time without a `slot`) do not compile. The only runtime checks are the idempotency key (`ArgumentError`) and the money helpers.
+- **Idempotency key:** the same key with another body is a 409 `IDEMPOTENCY_KEY_REUSED`, and nothing is booked. Use a new key for a new booking.
 - **Delivery codes:** each drop-off completes with its recipient's code, so each needs `recipient.phone` (or `address.contactPhone`). `requireDeliveryProofCode: false` turns codes off, except when any drop-off has `payOnDelivery`. Otherwise the create is a 422 `RecipientPhoneRequiredException`. The quote checks only pay-on-delivery drops, because the code setting comes with the create.
 - **One courier:** drop-offs with a different `fleetTypeId`, timing or `courier` are 400 `STOPS_INVALID_INPUT` (`e.reason`: `VEHICLES_DIFFER`, `TIMING` or `COURIERS_DIFFER`). Book them as separate deliveries.
 - **Money** is `MoneyWire` (`amountMinor` is an integer string). Use `parseMinorUnits` (to `BigInt`) and `minorUnits` (from `BigInt`); never parse it as a float.
@@ -253,6 +285,8 @@ try {
 | `returns.get(storeId, orderId, {shopperToken})` | `GET .../orders/{orderId}/return` | `StorefrontReturn` |
 | `returns.quote(storeId, orderId, body, {shopperToken})` | `POST .../orders/{orderId}/return/quote` | `StorefrontReturnQuote` |
 | `returns.book(storeId, orderId, body, {shopperToken, idempotencyKey})` | `POST .../orders/{orderId}/return` | `StorefrontReturn` |
+
+A product's `condition` is `NEW`, `USED`, or null when the store has not said. In `catalogue.syncProducts`, leave it out to keep it, or send `StorefrontSyncCondition.clear` to clear it.
 
 A store that is suspended, inactive or switched off answers `403 STORE_NOT_TRADING` (`isWaysdropException(e, 'STORE_NOT_TRADING')`). These calls still work: `catalogue.listStores`, `shoppers.me`, `shoppers.signOut`, `orders.get`, `orders.list`, `returns`, and reading price offers.
 
@@ -386,6 +420,10 @@ final checkout = await client.createPaymentCheckout(
 final payment = await client.getPaymentByExternalReference('order-123');
 ```
 
+Leave `callbackUrl` out: only Waysdrop's own pages are accepted there. After paying, the payer sees Waysdrop's own "paid" page.
+
+Two errors to expect, both 422, and nothing was charged: `PAYMENT_UNAVAILABLE` (we can't open a payment page for this amount or country) and `TOP_UP_OVER_MAXIMUM` (too much for one payment: `e.details!['maximum']` has the most you can ask for).
+
 ### FX
 
 | Method                              | HTTP                     | Returns                   |
@@ -414,9 +452,80 @@ if (isWebhookEvent(envelope, 'p2p.delivery.created')) {
 
 Header: `x-waysdrop-signature`.
 
+### Set up webhooks
+
+A webhook is a message Waysdrop sends to your server when something happens, such as a delivery being collected. An **endpoint** is the address of yours it goes to. Set them up here or in the dashboard. Secret key only, so from your own server, never inside an app; none of these calls is billed.
+
+| Method | HTTP | Returns |
+| --- | --- | --- |
+| `webhooks.listEventTypes()` | `GET /v2/webhooks/event-types` | `WebhookEventCatalogue` |
+| `webhooks.createEndpoint(body)` | `POST /v2/webhooks/endpoints` | `WebhookEndpointCreated` |
+| `webhooks.listEndpoints()` | `GET /v2/webhooks/endpoints` | `WebhookEndpointList` |
+| `webhooks.getEndpoint(endpointId)` | `GET /v2/webhooks/endpoints/{id}` | `WebhookEndpoint` |
+| `webhooks.updateEndpoint(endpointId, body)` | `PATCH /v2/webhooks/endpoints/{id}` | `WebhookEndpointUpdated` |
+| `webhooks.deleteEndpoint(endpointId)` | `DELETE /v2/webhooks/endpoints/{id}` | `WebhookEndpointDeleted` |
+| `webhooks.rotateSecret(endpointId, {expiresInSeconds})` | `POST /v2/webhooks/endpoints/{id}/secret/rotate` | `WebhookSecretRotated` |
+| `webhooks.ping(endpointId)` | `POST /v2/webhooks/endpoints/{id}/ping` | `WebhookPingSent` |
+| `webhooks.listDeliveries(endpointId, {limit, cursor, status, eventType})` | `GET /v2/webhooks/endpoints/{id}/deliveries` | `WebhookDeliveryPage` |
+| `webhooks.replay(endpointId, body)` | `POST /v2/webhooks/endpoints/{id}/replay` | `WebhookReplayQueued` |
+| `webhooks.getDelivery(deliveryId)` | `GET /v2/webhooks/deliveries/{id}` | `WebhookDeliveryDetail` |
+| `webhooks.resendDelivery(deliveryId)` | `POST /v2/webhooks/deliveries/{id}/resend` | `WebhookDelivery` |
+
+```dart
+// 1. Add your address. Save the secret now: it is never shown again.
+final created = await client.webhooks.createEndpoint(const CreateWebhookEndpoint(
+  url: 'https://shop.example/webhooks/waysdrop',
+  enabledEvents: ['delivery.collected', 'delivery.delivered'], // or ['*'] for everything
+  description: 'Order updates',
+));
+await saveSecret(created.secret); // your own function
+
+// 2. Send a test event, and see how it went.
+final ping = await client.webhooks.ping(created.endpoint.id);
+final delivery = await client.webhooks.getDelivery(ping.deliveryId);
+print('${delivery.status} ${delivery.responseStatus} ${delivery.errorCode}'); // "pending" for the first moments
+```
+
+`createEndpoint` is not safe to repeat: every call makes an endpoint. When an answer got lost, look in `listEndpoints` first. An account can have 16.
+
+**Your server was down?** Send the events of that time again, up to 28 days back and 7 days per call:
+
+```dart
+final to = DateTime.now();
+String? nextFrom;
+do {
+  final queued = await client.webhooks.replay(
+    created.endpoint.id,
+    ReplayWebhooks(
+      from: nextFrom == null ? to.subtract(const Duration(days: 1)) : null,
+      fromText: nextFrom, // goes back as it came
+      to: to,
+      scope: WebhookReplayScope.undelivered,
+    ),
+  );
+  nextFrom = queued.nextFrom; // not null: there is more
+} while (nextFrom != null);
+```
+
+`WebhookReplayScope.undelivered` sends only what your address never accepted. Your server can still get an event twice: skip an `event.id` you already handled.
+
+**An endpoint can switch itself off:** when your address answers 410, or accepts nothing for 3 days. `disabledReason` says why. Switch it on with `updateEndpoint(id, const UpdateWebhookEndpoint(status: WebhookEndpointStatus.enabled))`, then replay what you missed.
+
+**Errors.** `webhookErrorStatus` lists them. When the key is refused, `e.code` is a general `UNAUTHENTICATED` or `FORBIDDEN`, and `e.reason` has the exact one, such as `API_KEY_EXPIRED`:
+
+```dart
+try {
+  await client.webhooks.createEndpoint(const CreateWebhookEndpoint(
+      url: 'http://shop.example/hook', enabledEvents: ['*']));
+} on WaysdropException catch (e) {
+  if (e.code != 'WEBHOOK_URL_INVALID') rethrow;
+  print(e.reason); // NOT_HTTPS
+}
+```
+
 ### Webhooks v2
 
-An endpoint sends one of two formats. **v2** endpoints (managed under `/v2/webhooks/*`) carry a `Waysdrop-Signature` header and are verified with `verifyWebhookV2` / `constructWebhookEventV2`. **Legacy** endpoints carry `x-waysdrop-signature` and use `verifySignature` (above, unchanged). **Always verify the raw request body**: re-serializing JSON breaks the signature.
+An endpoint sends one of two formats. **v2** endpoints (`format: 'v2'`, all new ones) carry a `Waysdrop-Signature` header and are verified with `verifyWebhookV2` / `constructWebhookEventV2`. **Legacy** endpoints carry `x-waysdrop-signature` and use `verifySignature` (above, unchanged). **Always verify the raw request body**: re-serializing JSON breaks the signature.
 
 | Function                                                                   | Description                                                                   |
 | -------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
@@ -427,7 +536,7 @@ Header: `Waysdrop-Signature: t=<unix seconds>,v1=<hex>[,v1=<hex>]`, where each `
 
 **Money on `order.*` and `payment.*`.** `total` and the other amounts are in US dollars. What the shopper pays is in `charge`, in their currency. An `order.*` object also has `checkoutId` and `paymentReference`; `client.storefront.orders.get` gives you the whole order, typed.
 
-**Secret rotation.** After a rotate, Waysdrop signs with the new and the previous secret (one `v1` each) until the previous one expires. Pass both during the window: `[currentSecret, previousSecret]`. Null and empty entries are skipped.
+**Secret rotation.** After a rotate (`client.webhooks.rotateSecret`), Waysdrop signs with the new and the previous secret (one `v1` each) until the previous one expires. Pass both during the window: `[currentSecret, previousSecret]`. Null and empty entries are skipped.
 
 `WebhookSignatureError.reason` is a `WebhookSignatureErrorReason` (`.code` is the shared string), in the order the checks run: `missingHeader`, `noSecrets`, `malformedHeader`, `timestampOutOfTolerance`, `signatureMismatch`, `invalidJson` (only from `constructWebhookEventV2`). Messages never include the body, the header or a secret. Every secret is compared with every signature in constant time.
 

@@ -9,3 +9,13 @@ export 'src/types.dart';
 export 'src/client.dart';
 export 'src/errors.dart';
 export 'src/webhooks.dart';
+export 'src/webhook_endpoints.dart';
+export 'src/webhook_endpoint_types.dart';
+export 'src/uploads.dart'
+    show
+        ImageFile,
+        ImageFileBytes,
+        ImageFileStream,
+        ImageFilePath,
+        UploadedImage,
+        UploadImagesResponse;
