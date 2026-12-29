@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased (API 3.1.0)
+
+Nothing you wrote for 2.5.0 has to change.
+
+- **Set up webhooks from code.** `client.webhooks`: `listEventTypes`, `createEndpoint`, `listEndpoints`, `getEndpoint`, `updateEndpoint`, `deleteEndpoint`, `rotateSecret`, `ping`, `listDeliveries`, `getDelivery`, `resendDelivery` and `replay`. Choose which address of yours gets which events, see what was sent, and send it again up to 28 days back. Secret key only, from your server; none of it is billed.
+- **Upload package photos.** `client.uploadImages(files)` takes 1 to 7 images (`ImageFile.bytes`, `.stream` or `.path`) and gives back an address for each, to use as a package's `image`. A file over 9 MB, a HEIC photo, or a file that is not an image throws `ArgumentError` before anything is sent.
+- **An idempotency key used again with another body is refused.** The API now answers 409 `IDEMPOTENCY_KEY_REUSED` on `createDeliveryRequest` too, as on `createMultiStopDelivery`, and nothing is created or charged. Before, it gave the first delivery back. To retry, send the same body with the same key. For a new delivery, use a new key.
+- **New error codes.** `API_KEY_STORE_SUSPENDED` in `commonErrorStatus`; `PAYMENT_UNAVAILABLE` and `CURRENCY_UNAVAILABLE` in `multiStopErrorStatus` (`createDeliveryRequest` returns them too). New lists: `paymentErrorStatus` (`TOP_UP_OVER_MAXIMUM`, `PAYMENT_UNAVAILABLE`), `cancelDeliveryErrorStatus` and `webhookErrorStatus`.
+- `errors` and `quota` of a `WaysdropException` are also filled where the API sends them in the other of its two places, as on `client.webhooks`.
+- **New or used.** `condition` on Storefront products and on `catalogue.syncProducts`: `NEW`, `USED` or null (`StorefrontSyncCondition.clear` clears it).
+- `credit` on `createPaymentCheckout`: what your wallet gets when the payment is made.
+- Fields the API already took, in the maps you send: `pinSource`, `gpsAccuracyM`, `gpsFixAt`, `landmark` and `deliveryInstructions` on an origin or destination; `courierIds`; `packageType` and `items` on `getPricing`. `isStale` and `fromSnapshot` on display amounts.
+- Docs: leave `callbackUrl` out. Only Waysdrop's own pages are accepted there.
+
 ## 2.5.0 (API 3.1.0) - 2026-12-24
 
 2.2.0, 2.3.0 and 2.4.0 were not published on their own; their changes are in 2.5.0.

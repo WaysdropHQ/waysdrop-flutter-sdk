@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
@@ -9,6 +10,8 @@ import 'multi_stop.dart';
 import 'safety.dart';
 import 'storefront.dart';
 import 'types.dart';
+import 'uploads.dart';
+import 'webhook_endpoints.dart';
 
 final _idempotencyKey = RegExp(r'^[A-Za-z0-9_.:-]{1,255}$');
 
@@ -18,7 +21,7 @@ void _checkIdempotencyKey(String key) {
       key, 'idempotencyKey', r'must match ^[A-Za-z0-9_.:-]{1,255}$');
 }
 
-/// What [StorefrontApi] sends through (see `WaysdropClient._storefrontSend`).
+/// What [StorefrontApi] and [WebhooksApi] send through (see `WaysdropClient._storefrontSend`).
 typedef StorefrontTransport = Future<dynamic> Function(
   String method,
   String path, {
@@ -54,6 +57,35 @@ class WaysdropClient {
   /// your own site. Secret key only. Its routes never take the client's
   /// display currency: pass `currency` where a call has it.
   late final StorefrontApi storefront = StorefrontApi(_storefrontSend);
+
+  /// Webhook setup (`/v2/webhooks`): tell Waysdrop which address of yours to
+  /// call when something happens, see what was sent, and send it again. Secret
+  /// key only, so from your own server, never inside an app. None of it is
+  /// billed, and its routes never take the client's display currency. To check
+  /// a webhook you receive, use `constructWebhookEventV2`.
+  late final WebhooksApi webhooks = WebhooksApi(_storefrontSend);
+
+  /// Upload photos of packages (`POST /file/bulk-upload?use=delivery`): 1 to 7
+  /// images of up to 9 MB each, JPG, PNG, WebP, GIF or AVIF. You get one entry
+  /// per image, in your order; give an address to a package as its `image`
+  /// within 24 hours.
+  ///
+  /// A wrong file throws an [ArgumentError] before anything is sent. The files
+  /// go without their names. One billed call however many images; many large
+  /// photos can need a longer [timeout].
+  Future<UploadImagesResponse> uploadImages(List<ImageFile> files) async {
+    final form = await imagesForm(files);
+    return castData(
+      await _request(
+        'POST',
+        '/file/bulk-upload',
+        query: const {'use': 'delivery'},
+        bytes: form.bytes,
+        contentType: form.contentType,
+      ),
+      UploadImagesResponse.fromJson,
+    )!;
+  }
 
   Future<AccountSummary> getAccount() async =>
       castData(await _get('/api/account'), AccountSummary.fromJson)!;
@@ -104,9 +136,11 @@ class WaysdropClient {
   /// Create a delivery (`POST /api/request`).
   ///
   /// [idempotencyKey] (optional, `^[A-Za-z0-9_.:-]{1,255}$`; a bad one fails
-  /// with [ArgumentError] before any request) makes a retry safe: use one per
-  /// delivery and send the same one on every retry. A repeat returns the first
-  /// delivery and charges nothing again; without a key every call creates one.
+  /// with [ArgumentError] before any request) makes a retry safe: use a new key
+  /// for each delivery, and the same key with the same body on every retry of
+  /// it. You then get the first delivery back and are charged once. The same
+  /// key with another body is a 409 `IDEMPOTENCY_KEY_REUSED`: nothing is
+  /// created or charged. Without a key, every call creates a delivery.
   Future<CreateDeliveryResponse> createDeliveryRequest(
     Map<String, dynamic> body, {
     String? currency,
@@ -189,6 +223,7 @@ class WaysdropClient {
         ExchangeRateResponse.fromJson,
       )!;
 
+  /// An estimate to show people. Never use it to charge or to pay out.
   Future<ConvertCurrencyResponse> convertCurrency(
           double amount, String from, String to) async =>
       castData(
@@ -228,7 +263,9 @@ class WaysdropClient {
   ///
   /// [idempotencyKey] is required (`^[A-Za-z0-9_.:-]{1,255}$`; a bad one
   /// fails with [ArgumentError] before any request): use one per booking and
-  /// reuse it on every retry. [currency] goes in the query (else the
+  /// reuse it on every retry. The same key with another body is a 409
+  /// `IDEMPOTENCY_KEY_REUSED`: use a new key for a new booking. [currency] goes
+  /// in the query (else the
   /// client's display currency); the body never carries a currency.
   /// `requireDeliveryProofCode: false` is ignored by the server when any
   /// drop-off has `payOnDelivery`. A 422 `RECIPIENT_PHONE_REQUIRED` throws a
@@ -279,7 +316,7 @@ class WaysdropClient {
     return c != null ? {'currency': c} : null;
   }
 
-  /// The transport of [storefront]: no display currency is ever added, a
+  /// The transport of [storefront] and [webhooks]: no display currency is ever added, a
   /// malformed [idempotencyKey] and an empty required [shopperToken] throw
   /// [ArgumentError] before any request, and the shopper token goes in the
   /// `X-Shopper-Token` header only.
@@ -328,6 +365,8 @@ class WaysdropClient {
     String method,
     String path, {
     Object? body,
+    Uint8List? bytes,
+    String? contentType,
     Map<String, dynamic>? query,
     Map<String, String>? extraHeaders,
   }) async {
@@ -339,6 +378,7 @@ class WaysdropClient {
       'Accept': 'application/json',
       if (correlationId != null) 'X-Correlation-Id': correlationId!,
       if (body != null) 'Content-Type': 'application/json',
+      if (contentType != null) 'Content-Type': contentType,
     };
 
     final abort = Completer<void>();
@@ -346,8 +386,13 @@ class WaysdropClient {
         http.AbortableRequest(method, uri, abortTrigger: abort.future)
           // Followed, a redirect would carry the key to another address.
           ..followRedirects = false
-          ..headers.addAll(headers)
-          ..body = body != null ? jsonEncode(body) : '';
+          ..headers.addAll(headers);
+    // Bytes go as `bodyBytes`: `body` would add a character set to their type.
+    if (bytes != null) {
+      request.bodyBytes = bytes;
+    } else {
+      request.body = body != null ? jsonEncode(body) : '';
+    }
 
     // The limit covers the whole answer, its body too.
     final response = await _http

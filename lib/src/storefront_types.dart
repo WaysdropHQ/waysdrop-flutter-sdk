@@ -413,6 +413,7 @@ class StorefrontProduct {
     required this.variants,
     required this.needsChoices,
     this.takesPriceOffers = false,
+    this.condition,
     required this.weightGrams,
     required this.updatedAt,
   });
@@ -431,6 +432,9 @@ class StorefrontProduct {
 
   /// A signed-in shopper can offer a lower price now (`priceOffers.make`).
   final bool takesPriceOffers;
+
+  /// `NEW` or `USED` (open); null when the store has not said.
+  final String? condition;
   final int weightGrams;
   final String updatedAt;
 
@@ -448,6 +452,7 @@ class StorefrontProduct {
         variants: _list(json['variants'], StorefrontVariant.fromJson),
         needsChoices: json['needsChoices'] as bool,
         takesPriceOffers: json['takesPriceOffers'] as bool,
+        condition: json['condition'] as String?,
         weightGrams: _int(json['weightGrams']),
         updatedAt: json['updatedAt'] as String,
       );
@@ -771,6 +776,17 @@ enum StorefrontSyncStatus {
   final String wire;
 }
 
+/// New or used. [clear] removes what the product says; leaving the field out
+/// keeps it.
+enum StorefrontSyncCondition {
+  newItem('NEW'),
+  used('USED'),
+  clear(null);
+
+  const StorefrontSyncCondition(this.wire);
+  final String? wire;
+}
+
 /// One product of a sync, keyed by [sku]. Unset fields are left out.
 class StorefrontSyncProduct {
   const StorefrontSyncProduct({
@@ -785,6 +801,7 @@ class StorefrontSyncProduct {
     this.options,
     this.variants,
     this.status,
+    this.condition,
   });
 
   final String sku;
@@ -798,20 +815,25 @@ class StorefrontSyncProduct {
   final List<StorefrontProductOption>? options;
   final List<StorefrontSyncVariant>? variants;
   final StorefrontSyncStatus? status;
+  final StorefrontSyncCondition? condition;
 
-  Map<String, dynamic> toJson() => _compact({
-        'sku': sku,
-        'name': name,
-        'description': description,
-        'price': price?.toJson(),
-        'images': images,
-        'category': category,
-        'weightGrams': weightGrams,
-        'attributes': attributes?.map((a) => a.toJson()).toList(),
-        'options': options?.map((o) => o.toJson()).toList(),
-        'variants': variants?.map((v) => v.toJson()).toList(),
-        'status': status?.wire,
-      });
+  Map<String, dynamic> toJson() => {
+        ..._compact({
+          'sku': sku,
+          'name': name,
+          'description': description,
+          'price': price?.toJson(),
+          'images': images,
+          'category': category,
+          'weightGrams': weightGrams,
+          'attributes': attributes?.map((a) => a.toJson()).toList(),
+          'options': options?.map((o) => o.toJson()).toList(),
+          'variants': variants?.map((v) => v.toJson()).toList(),
+          'status': status?.wire,
+        }),
+        // Added after: a `null` here is sent, and clears it.
+        if (condition case final condition?) 'condition': condition.wire,
+      };
 }
 
 class StorefrontProductSyncRequest {

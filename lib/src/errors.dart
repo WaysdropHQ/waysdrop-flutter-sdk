@@ -4,7 +4,9 @@ import 'courier/errors.dart' show CourierErrorDetails;
 /// `details.code` values any `/api/*` call can return, with their HTTP status:
 /// the request can't be read, the key is refused, a limit is reached, or
 /// Waysdrop is busy. [WaysdropException.nextStep] says what to do about a
-/// refused key, a limit, `SERVICE_BUSY` and `MAINTENANCE`.
+/// refused key, a limit, `SERVICE_BUSY` and `MAINTENANCE`. On
+/// [WaysdropClient.webhooks] these codes are in [WaysdropException.reason]
+/// instead: see [webhookErrorStatus].
 const commonErrorStatus = <String, int>{
   // A field is wrong: see [WaysdropException.errors].
   'VALIDATION_FAILED': 400,
@@ -18,6 +20,9 @@ const commonErrorStatus = <String, int>{
   'API_BILLING_UNPAID': 402,
   'API_KEY_INACTIVE': 403,
   'API_KEY_EXPIRED': 403,
+  // Waysdrop suspended a store of this account: contact support. The same key
+  // works again afterwards.
+  'API_KEY_STORE_SUSPENDED': 403,
   'API_KEY_ORIGIN_NOT_ALLOWED': 403,
   // 401 on a route that takes no public key at all.
   'API_KEY_PUBLIC_NOT_ALLOWED': 403,
@@ -90,8 +95,69 @@ const multiStopErrorStatus = <String, int>{
   'NO_EQUIPPED_COURIERS': 422,
   'POD_UNAVAILABLE': 422,
   'PAYMENT_METHOD_UNAVAILABLE': 422,
+  // We don't know this `currency`. Nothing was created or charged.
+  'CURRENCY_UNAVAILABLE': 422,
+  // No payment page for this amount or country. Nothing was created or charged.
+  'PAYMENT_UNAVAILABLE': 422,
   'RECIPIENT_PHONE_REQUIRED': 422,
   'MAPS_UPSTREAM_UNAVAILABLE': 503,
+};
+
+/// `details.code` values [WaysdropClient.createPaymentCheckout] returns.
+const paymentErrorStatus = <String, int>{
+  // No payment page for this amount or country. Nothing was charged.
+  'PAYMENT_UNAVAILABLE': 422,
+  // Too much for one payment: `details['maximum']['charge']` is the most the
+  // payer can pay now.
+  'TOP_UP_OVER_MAXIMUM': 422,
+};
+
+/// `details.code` values [WaysdropClient.cancelDeliveryRequest] returns.
+const cancelDeliveryErrorStatus = <String, int>{
+  // The courier has collected it, or it has ended.
+  'DELIVERY_NOT_CANCELLABLE': 409,
+};
+
+/// `details.code` values of [WaysdropClient.webhooks], with their HTTP status.
+/// The general ones come first. For a refused key or a limit
+/// [WaysdropException.reason] says exactly what is wrong, with a code of
+/// [commonErrorStatus] such as `API_KEY_EXPIRED`.
+const webhookErrorStatus = <String, int>{
+  // An id is not a UUID, or the body can't be read.
+  'BAD_REQUEST': 400,
+  'INVALID_CURSOR': 400,
+  // A field is wrong: see [WaysdropException.errors].
+  'VALIDATION_FAILED': 400,
+  // The key is missing, wrong or a public one: see `reason`.
+  'UNAUTHENTICATED': 401,
+  // Unpaid API usage: top up your merchant wallet.
+  'HTTP_402': 402,
+  // The key can't be used now: see `reason`.
+  'FORBIDDEN': 403,
+  'RATE_LIMITED': 429,
+  'INTERNAL_ERROR': 500,
+  'SERVICE_UNAVAILABLE': 503,
+  'WEBHOOK_DELIVERY_NOT_FOUND': 404,
+  'WEBHOOK_ENDPOINT_NOT_FOUND': 404,
+  // It is being sent right now: look at it again in a moment.
+  'WEBHOOK_DELIVERY_IN_FLIGHT': 409,
+  // Switch the endpoint on first: `updateEndpoint` with
+  // `status: WebhookEndpointStatus.enabled`.
+  'WEBHOOK_ENDPOINT_DISABLED': 409,
+  // You have `details['max']` endpoints: delete one first.
+  'WEBHOOK_ENDPOINT_LIMIT': 409,
+  // Only an endpoint that is `legacy` already can be sent the format `legacy`.
+  'WEBHOOK_FORMAT_LEGACY_ONLY': 409,
+  // A `legacy` endpoint is always sent every event. Move it to `v2` to choose.
+  'WEBHOOK_LEGACY_EVENTS_FIXED': 409,
+  // `details['types']` names the ones we don't know.
+  'WEBHOOK_EVENT_TYPE_UNKNOWN': 422,
+  // `from` must be before `to`, at most 7 days before it and 28 days ago.
+  'WEBHOOK_REPLAY_RANGE_INVALID': 422,
+  // We can't send to this address: `reason` says why, such as `NOT_HTTPS`.
+  'WEBHOOK_URL_INVALID': 422,
+  // 5 pings a minute per endpoint.
+  'WEBHOOK_PING_RATE_LIMITED': 429,
 };
 
 /// `details.code` values the Storefront routes return (API 3.1.0), with their
@@ -249,9 +315,9 @@ class WaysdropException implements Exception {
   /// `X-Correlation-Id` header. Log it, and send it to Waysdrop support.
   final String? correlationId;
 
-  /// `details.errors`: what is wrong with a `VALIDATION_FAILED` request, one
-  /// entry per problem. Empty on any other error, and when no single field is
-  /// to blame (a body that is not JSON): [message] says what is.
+  /// What is wrong with a `VALIDATION_FAILED` request, one entry per problem.
+  /// Empty on any other error, and when no single field is to blame (a body
+  /// that is not JSON): [message] says what is.
   List<FieldError> get errors =>
       CourierErrorDetails(details ?? const {}).errors;
 
@@ -337,8 +403,15 @@ WaysdropException waysdropExceptionFrom(
         _ => null,
       };
   final status = part<int>('statusCode') ?? statusCode;
-  final details = part<Map<String, dynamic>>('details');
-  final quota = part<Map<String, dynamic>>('quota');
+  var details = part<Map<String, dynamic>>('details');
+  // `/v2/*` lists the wrong fields beside `details`, and has the quota in it.
+  final topErrors = part<List<dynamic>>('errors');
+  if (topErrors != null && details?['errors'] == null) {
+    details = {...?details, 'errors': topErrors};
+  }
+  final detailsQuota = details?['quota'];
+  final quota = part<Map<String, dynamic>>('quota') ??
+      (detailsQuota is Map<String, dynamic> ? detailsQuota : null);
   final path = part<String>('path');
   final callId = part<String>('correlationId') ?? correlationId;
   final seconds = retryAfter != null && _retryAfter.hasMatch(retryAfter.trim())

@@ -2,18 +2,27 @@ import 'json.dart';
 import 'multi_stop.dart';
 
 class DisplayMoneyLocal {
-  DisplayMoneyLocal(
-      {required this.currency, required this.amount, this.symbol});
+  DisplayMoneyLocal({
+    required this.currency,
+    required this.amount,
+    this.symbol,
+    this.isStale,
+    this.fromSnapshot,
+  });
 
   final String currency;
   final double amount;
   final String? symbol;
+  final bool? isStale;
+  final bool? fromSnapshot;
 
   factory DisplayMoneyLocal.fromJson(Map<String, dynamic> json) =>
       DisplayMoneyLocal(
         currency: json['currency'] as String,
         amount: (json['amount'] as num).toDouble(),
         symbol: json['symbol'] as String?,
+        isStale: json['isStale'] as bool?,
+        fromSnapshot: json['fromSnapshot'] as bool?,
       );
 }
 
@@ -623,6 +632,19 @@ class MerchantWallet {
       );
 }
 
+/// An amount of money: [minor] is integer minor units in a text.
+class MinorAmount {
+  const MinorAmount({required this.minor, required this.currency});
+
+  final String minor;
+  final String currency;
+
+  factory MinorAmount.fromJson(Map<String, dynamic> json) => MinorAmount(
+        minor: json['minor'] as String,
+        currency: json['currency'] as String,
+      );
+}
+
 class PaymentCheckoutResponse {
   PaymentCheckoutResponse({
     required this.processor,
@@ -631,6 +653,7 @@ class PaymentCheckoutResponse {
     required this.chargeAmount,
     this.authorizationUrl,
     this.checkoutUrl,
+    this.credit,
   });
 
   final String processor;
@@ -640,6 +663,9 @@ class PaymentCheckoutResponse {
   final String? authorizationUrl;
   final String? checkoutUrl;
 
+  /// What your wallet gets when the payment is made.
+  final MinorAmount? credit;
+
   factory PaymentCheckoutResponse.fromJson(Map<String, dynamic> json) =>
       PaymentCheckoutResponse(
         processor: json['processor'] as String,
@@ -648,6 +674,7 @@ class PaymentCheckoutResponse {
         chargeAmount: (json['charge_amount'] as num).toDouble(),
         authorizationUrl: json['authorization_url'] as String?,
         checkoutUrl: json['checkout_url'] as String?,
+        credit: castData(json['credit'], MinorAmount.fromJson),
       );
 }
 

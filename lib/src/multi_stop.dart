@@ -466,7 +466,8 @@ class WalletPayment extends MultiStopPaymentInput {
 }
 
 class CheckoutPayment extends MultiStopPaymentInput {
-  /// [callbackUrl] is `http(s)`, max 2048 characters.
+  /// [callbackUrl]: Leave it out. Only pages of Waysdrop itself are accepted
+  /// (400 otherwise).
   const CheckoutPayment({this.callbackUrl});
 
   final String? callbackUrl;
